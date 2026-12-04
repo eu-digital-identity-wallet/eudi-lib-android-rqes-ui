@@ -1,6 +1,6 @@
 [versions]
 # Build & Gradle plugins
-agp = "9.5.2"
+agp = "9.5.3"
 kotlin = "2.4.21"
 kover = "0.9.11"
 mavenPublish = "0.37.0"
@@ -13,7 +13,7 @@ appcompat = "1.8.0"
 coreKtx = "1.19.1"
 
 # Compose
-composeBom = "2026.11.01"
+composeBom = "2026.12.00"
 material3 = "1.5.0"
 
 # Material
@@ -33,11 +33,11 @@ timber = "5.0.1"
 pdfViewer = "2.0.1"
 
 # EUDI
-eudiRqesCore = "0.8.0"
+eudiRqesCore = "1.0.0"
 
 # Testing
 junit = "4.13.2"
-mockito = "5.24.0"
+mockito = "5.25.0"
 mockitoKotlin = "6.4.0"
 robolectric = "4.18.1"
 turbine = "1.2.1"
