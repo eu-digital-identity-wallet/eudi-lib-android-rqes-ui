@@ -93,6 +93,13 @@ sequenceDiagram
 - A Kotlin app is recommended — the public API uses Kotlin `value class` types
   (`DocumentUri`, `RemoteUri`). The SDK ships its own Jetpack Compose UI, so your app
   does **not** need to use Compose itself.
+- An app written in Kotlin builds with Kotlin 2.4 or later: the SDK is built with
+  Kotlin 2.5, and a Kotlin compiler reads the metadata of libraries built with at most
+  the next version. With the Android Gradle Plugin's built-in Kotlin, that is the
+  version of the Kotlin Gradle plugin on the build classpath, and the one the Android
+  Gradle Plugin brings by default is older: declare the Kotlin Gradle plugin at 2.4 or
+  later. At run time the SDK needs the Kotlin standard library 2.5 or later, which it
+  brings as a dependency; do not force an older one.
 
 ## Installation
 
