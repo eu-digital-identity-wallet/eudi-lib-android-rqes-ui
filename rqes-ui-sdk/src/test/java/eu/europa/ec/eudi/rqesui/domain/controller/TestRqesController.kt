@@ -1725,7 +1725,7 @@ class TestRqesController {
             whenever(eudiRQESUi.getRemoteResolutionOutcome()).thenReturn(resolutionOutcome)
 
             val mockedRedirectURI = org.mockito.kotlin.mock<URI>()
-            org.mockito.Mockito.doReturn(null).`when`(mockedRedirectURI).toString()
+            whenever(mockedRedirectURI.toString()).thenReturn(null)
             whenever(resolutionOutcome.dispatch(nonEmptySignedDocs))
                 .thenReturn(DispatchOutcome.Accepted(redirectURI = mockedRedirectURI))
 

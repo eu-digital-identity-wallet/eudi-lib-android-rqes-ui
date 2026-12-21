@@ -332,7 +332,7 @@ private fun ToolBarActions(
         actions
             .sortedByDescending { it.order }
             .take(maxActionsShown)
-            .map { visibleToolbarAction ->
+            .forEach { visibleToolbarAction ->
                 ToolbarIcon(toolbarAction = visibleToolbarAction)
             }
 
@@ -353,7 +353,7 @@ private fun ToolBarActions(
                     actions
                         .sortedByDescending { it.order }
                         .drop(maxActionsShown)
-                        .map { dropDownMenuToolbarAction ->
+                        .forEach { dropDownMenuToolbarAction ->
                             ToolbarIcon(toolbarAction = dropDownMenuToolbarAction)
                         }
                 }
