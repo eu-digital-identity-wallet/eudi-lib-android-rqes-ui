@@ -96,14 +96,14 @@ class TestEudiRQESUi {
     fun setUp() {
         closeable = MockitoAnnotations.openMocks(this)
         // Stop any Koin instance that may have been started by another test class.
-        runCatching { GlobalContext.stopKoin() }
+        GlobalContext.stopKoin()
         // Reset the EudiRQESUi singleton's mutable state so each test starts clean.
         resetEudiRQESUi()
     }
 
     @After
     fun after() {
-        runCatching { GlobalContext.stopKoin() }
+        GlobalContext.stopKoin()
         resetEudiRQESUi()
         closeable.close()
     }

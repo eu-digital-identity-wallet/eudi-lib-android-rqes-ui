@@ -20,13 +20,11 @@ import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesAuthorizeServicePartialState
 import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesGetCertificatesPartialState
 import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesGetCredentialAuthorizationUrlPartialState
-import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesGetSelectedFilePartialState
 import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesGetSelectedQtspPartialState
 import eu.europa.ec.eudi.rqesui.domain.controller.RqesController
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.extension.toUriOrEmpty
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.CertificateData
-import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
 import eu.europa.ec.eudi.rqesui.infrastructure.provider.ResourceProvider
 import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
@@ -76,9 +74,6 @@ class TestOptionsSelectionInteractor {
 
     @Mock
     private lateinit var certificateData: CertificateData
-
-    @Mock
-    private lateinit var documentData: DocumentData
 
     private lateinit var closeable: AutoCloseable
     private lateinit var interactor: OptionsSelectionInteractor
@@ -247,10 +242,8 @@ class TestOptionsSelectionInteractor {
 
     //region getSelectedQtsp
     @Test
-    fun `Given both file and qtsp are selected, When getSelectedFileAndQtsp is called, Then return Success`() {
+    fun `Given a QTSP is selected, When getSelectedQtsp is called, Then return Success`() {
         // Given
-        whenever(eudiController.getSelectedFile())
-            .thenReturn(EudiRqesGetSelectedFilePartialState.Success(file = documentData))
         whenever(eudiController.getSelectedQtsp())
             .thenReturn(EudiRqesGetSelectedQtspPartialState.Success(qtsp = qtspData))
 
@@ -265,29 +258,24 @@ class TestOptionsSelectionInteractor {
     }
 
     @Test
-    fun `Given selected file retrieval fails, When getSelectedFileAndQtsp is called, Then return Failure`() {
+    fun `Given reading the selected QTSP throws without a message, When getSelectedQtsp is called, Then return Failure with the generic message`() {
         // Given
-        val error =
-            EudiRQESUiError(title = mockedGenericErrorTitle, message = mockedGenericErrorMessage)
-        whenever(eudiController.getSelectedFile())
-            .thenReturn(EudiRqesGetSelectedFilePartialState.Failure(error))
+        whenever(eudiController.getSelectedQtsp()).thenThrow(mockedExceptionWithNoMessage)
 
         // When
         val result = interactor.getSelectedQtsp()
 
         // Then
         assertTrue(result is OptionsSelectionInteractorGetSelectedQtspPartialState.Failure)
-        assertEquals(
-            error.message,
-            (result as OptionsSelectionInteractorGetSelectedQtspPartialState.Failure).error.message
-        )
+        with((result as OptionsSelectionInteractorGetSelectedQtspPartialState.Failure).error) {
+            assertEquals(mockedGenericErrorTitle, title)
+            assertEquals(mockedGenericErrorMessage, message)
+        }
     }
 
     @Test
-    fun `Given selected QTSP retrieval fails, When getSelectedFileAndQtsp is called, Then return Failure`() {
+    fun `Given selected QTSP retrieval fails, When getSelectedQtsp is called, Then return Failure`() {
         // Given
-        whenever(eudiController.getSelectedFile())
-            .thenReturn(EudiRqesGetSelectedFilePartialState.Success(file = documentData))
         val failureError =
             EudiRQESUiError(title = mockedGenericErrorTitle, message = mockedPlainFailureMessage)
         whenever(eudiController.getSelectedQtsp())
