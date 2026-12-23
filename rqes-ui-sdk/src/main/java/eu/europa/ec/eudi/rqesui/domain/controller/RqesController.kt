@@ -398,7 +398,11 @@ internal class RqesControllerImpl(
     ): EudiRqesGetCredentialAuthorizationUrlPartialState {
         return withContext(dispatcher) {
             runCatching {
-                eudiRQESUi.getSessionData().file?.let { safeSelectedFile ->
+                val sessionData = eudiRQESUi.getSessionData()
+                safeLet(
+                    sessionData.file,
+                    sessionData.qtsp
+                ) { safeSelectedFile, safeSelectedQtsp ->
 
                     val fileToBeSigned = uriToFile(
                         context = resourceProvider.provideContext(),
@@ -414,6 +418,9 @@ internal class RqesControllerImpl(
                         UnsignedDocument(
                             label = safeSelectedFile.documentName,
                             file = fileToBeSigned,
+                            signingConfig = UnsignedDocument.Config.DEFAULT.copy(
+                                conformanceLevel = safeSelectedQtsp.conformanceLevel
+                            ),
                         )
                     )
 
@@ -587,6 +594,7 @@ internal class RqesControllerImpl(
                     ),
                     authFlowRedirectionURI = qtspData.authFlowRedirectionURI,
                     tsaurl = qtspData.tsaUrl,
+                    includeRevocationInfo = qtspData.shouldIncludeRevocationInfo,
                 ),
                 outputPathDir = resourceProvider.getSignedDocumentsCache().absolutePath,
                 hashAlgorithm = qtspData.hashAlgorithm,
