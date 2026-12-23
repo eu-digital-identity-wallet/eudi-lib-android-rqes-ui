@@ -185,8 +185,6 @@ kover {
                     "*.presentation.ui.container.*",
                     "*.util",
                     "*.util.*",
-                    "*.helper",
-                    "*.helper.*",
                 )
                 classes(
                     "*LogController*",
