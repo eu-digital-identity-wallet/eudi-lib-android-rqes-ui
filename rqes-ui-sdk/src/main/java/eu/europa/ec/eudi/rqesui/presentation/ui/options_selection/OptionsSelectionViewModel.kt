@@ -309,7 +309,10 @@ internal class OptionsSelectionViewModel(
                             isLoading = false,
                             error = ContentErrorConfig(
                                 errorTitle = response.error.title,
-                                onRetry = { setEvent(event) },
+                                onRetry = {
+                                    setEvent(Event.DismissError)
+                                    setEvent(event)
+                                },
                                 errorSubTitle = response.error.message,
                                 onCancel = {
                                     setEvent(Event.DismissError)
@@ -382,7 +385,10 @@ internal class OptionsSelectionViewModel(
                     copy(
                         error = ContentErrorConfig(
                             errorTitle = response.error.title,
-                            onRetry = { setEvent(event) },
+                            onRetry = {
+                                setEvent(Event.DismissError)
+                                setEvent(event)
+                            },
                             errorSubTitle = response.error.message,
                             onCancel = {
                                 setEvent(Event.DismissError)
@@ -461,7 +467,10 @@ internal class OptionsSelectionViewModel(
                     copy(
                         error = ContentErrorConfig(
                             errorTitle = response.error.title,
-                            onRetry = { setEvent(event) },
+                            onRetry = {
+                                setEvent(Event.DismissError)
+                                setEvent(event)
+                            },
                             errorSubTitle = response.error.message,
                             onCancel = {
                                 setEvent(Event.DismissError)

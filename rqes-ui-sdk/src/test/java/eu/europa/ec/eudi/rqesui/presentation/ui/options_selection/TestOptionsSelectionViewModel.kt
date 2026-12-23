@@ -113,6 +113,11 @@ class TestOptionsSelectionViewModel {
 
     private val documentFileUri = Uri.parse(mockedLocalFileUri)
 
+    private val retryableError = EudiRQESUiError(
+        title = mockedGenericErrorTitle,
+        message = mockedPlainFailureMessage
+    )
+
     private lateinit var viewModel: OptionsSelectionViewModel
 
     private lateinit var autoCloseable: AutoCloseable
@@ -446,6 +451,106 @@ class TestOptionsSelectionViewModel {
                     onCancel()
                     onRetry?.invoke()
                 }
+            }
+        }
+
+    // Case 6
+    // Function setEvent() is called with Event.Initialize(QtspSelection). The document fails to
+    // load, and loads when the user tries again.
+    // Case 6 Expected Result:
+    // 1. The error is shown after the failure.
+    // 2. After the retry the error is gone and the document is selected.
+    @Test
+    fun `Given Case 6 on QtspSelection, When the document loads on retry, Then the error is dismissed`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(optionsSelectionInteractor.getRemoteOrLocalFile())
+                .thenReturn(EudiRqesGetSelectedFilePartialState.Failure(error = retryableError))
+                .thenReturn(EudiRqesGetSelectedFilePartialState.Success(file = documentData))
+            viewModel.setEvent(
+                Event.Initialize(screenSelectionState = OptionsSelectionScreenState.QtspSelection)
+            )
+            val error = viewModel.viewState.value.error
+            assertNotNull(error)
+
+            // When
+            error.onRetry?.invoke()
+
+            // Then
+            with(viewModel.viewState.value) {
+                assertNull(this.error)
+                assertFalse(isLoading)
+                assertEquals(documentData, documentSelectionItem?.event?.documentData)
+            }
+        }
+
+    // Case 7
+    // Function setEvent() is called with Event.Initialize(CertificateSelection). The selected QTSP
+    // fails to load, and loads when the user tries again.
+    // Case 7 Expected Result:
+    // 1. The error is shown after the failure.
+    // 2. After the retry the error is gone and the QTSP is shown.
+    @Test
+    fun `Given Case 7 on CertificateSelection, When the QTSP loads on retry, Then the error is dismissed`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(qtspData.name).thenReturn(mockedQtspName)
+            whenever(optionsSelectionInteractor.getRemoteOrLocalFile())
+                .thenReturn(EudiRqesGetSelectedFilePartialState.Success(file = documentData))
+            whenever(optionsSelectionInteractor.getSelectedQtsp())
+                .thenReturn(
+                    OptionsSelectionInteractorGetSelectedQtspPartialState.Failure(
+                        error = retryableError
+                    )
+                )
+                .thenReturn(
+                    OptionsSelectionInteractorGetSelectedQtspPartialState.Success(
+                        selectedQtsp = qtspData
+                    )
+                )
+            viewModel.setEvent(
+                Event.Initialize(
+                    screenSelectionState = OptionsSelectionScreenState.CertificateSelection
+                )
+            )
+            val error = viewModel.viewState.value.error
+            assertNotNull(error)
+
+            // When
+            error.onRetry?.invoke()
+
+            // Then
+            with(viewModel.viewState.value) {
+                assertNull(this.error)
+                assertNotNull(qtspServiceSelectionItem)
+            }
+        }
+
+    // Case 8
+    // Function setEvent() is called with Event.RqesServiceSelectionItemPressed. The QTSPs fail to
+    // load, and load when the user tries again.
+    // Case 8 Expected Result:
+    // 1. The error is shown after the failure.
+    // 2. After the retry the error is gone and the QTSPs are offered.
+    @Test
+    fun `Given Case 8, When the QTSPs load on retry, Then the error is dismissed`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(qtspData.name).thenReturn(mockedQtspName)
+            whenever(optionsSelectionInteractor.getQtsps())
+                .thenReturn(EudiRqesGetQtspsPartialState.Failure(error = retryableError))
+                .thenReturn(EudiRqesGetQtspsPartialState.Success(qtsps = listOf(qtspData)))
+            viewModel.setEvent(Event.RqesServiceSelectionItemPressed)
+            val error = viewModel.viewState.value.error
+            assertNotNull(error)
+
+            // When
+            error.onRetry?.invoke()
+
+            // Then
+            with(viewModel.viewState.value) {
+                assertNull(this.error)
+                assertTrue(sheetContent is OptionsSelectionBottomSheetContent.SelectQTSP)
             }
         }
     //endregion
