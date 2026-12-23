@@ -18,6 +18,7 @@ package eu.europa.ec.eudi.testrqes
 
 import android.app.Application
 import android.content.Context
+import eu.europa.ec.eudi.rqes.ConformanceLevel
 import eu.europa.ec.eudi.rqes.HashAlgorithmOID
 import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
@@ -52,6 +53,7 @@ private class DefaultConfig(val context: Context) : EudiRQESUiConfig {
                 authFlowRedirectionURI = URI.create("rqes://oauth/callback"),
                 hashAlgorithm = HashAlgorithmOID.SHA_256,
                 signingAlgorithm = RQESService.SigningAlgorithm.FirstSupportedByCredential,
+                conformanceLevel = ConformanceLevel.ADES_B_T,
                 tsaUrl = "https://timestamp.sectigo.com/qualified"
             )
         )
