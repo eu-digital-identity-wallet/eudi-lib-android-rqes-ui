@@ -9,9 +9,9 @@
 # reflection-based code), add `-keepattributes *Annotation*` in your own
 # proguard-rules.pro.
 
-# kotlinx.serialization generated $$serializer companions must survive R8.
--keepclassmembers @kotlinx.serialization.Serializable class * {
+# The rules match the classes of the SDK only. Your own serializable classes are not affected.
+-keepclassmembers @kotlinx.serialization.Serializable class eu.europa.ec.eudi.rqesui.** {
     static **$Companion Companion;
     static **$* *;
 }
--keep,includedescriptorclasses class **$$serializer { *; }
+-keep,includedescriptorclasses class eu.europa.ec.eudi.rqesui.**$$serializer { *; }
