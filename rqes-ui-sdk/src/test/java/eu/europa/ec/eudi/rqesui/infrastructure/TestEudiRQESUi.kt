@@ -37,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -283,6 +284,34 @@ class TestEudiRQESUi {
             EudiRQESUi.initiate(activity, DocumentUri(uri))
         }
     }
+
+    // Case 4
+    // 1. A signing session is open.
+    // 2. initiate() is called with a non-Activity context, for a local and for a remote document.
+    // Expected Result:
+    // 1. EudiRQESUiError with title "Context Error" is thrown and the open session is kept.
+    @Test
+    fun `Given Case 4, When initiate is called with a non-Activity context, Then the open session is kept`() {
+        // Given
+        mockFileNameLookup(activity)
+        mockFileNameLookup(nonActivityContext)
+        val uri = Uri.parse(mockedLocalFileUri)
+        EudiRQESUi.initiate(activity, DocumentUri(uri))
+        val openSession = EudiRQESUi.getSessionData()
+
+        // When
+        val localError = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(nonActivityContext, DocumentUri(uri))
+        }
+        val remoteError = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(nonActivityContext, RemoteUri(uri))
+        }
+
+        // Then
+        assertEquals("Context Error", localError.title)
+        assertEquals("Context Error", remoteError.title)
+        assertSame(openSession, EudiRQESUi.getSessionData())
+    }
     //endregion
 
     //region initiate(remoteUri)
@@ -324,6 +353,27 @@ class TestEudiRQESUi {
         }
         assertEquals("Context Error", error.title)
     }
+
+    // Case 3
+    // 1. Activity context with a link whose request_uri has its own encoded query.
+    // Expected Result:
+    // 1. The link is kept as it was received, so request_uri is read in full.
+    @Test
+    fun `Given Case 3, When initiate is called with an encoded request_uri, Then the link is not decoded`() {
+        // Given
+        val requestUri = "https://example.org/request?id=1&part=2"
+        val uri = Uri.parse(
+            "eudi-rqes://example.org?request_uri=${Uri.encode(requestUri)}&client_id=example.org"
+        )
+
+        // When
+        EudiRQESUi.initiate(activity, RemoteUri(uri))
+
+        // Then
+        val remoteUrl = EudiRQESUi.getSessionData().remoteUrl
+        assertEquals(uri, remoteUrl)
+        assertEquals(requestUri, remoteUrl?.getQueryParameter("request_uri"))
+    }
     //endregion
 
     //region resume
@@ -343,7 +393,8 @@ class TestEudiRQESUi {
     // Case 2
     // 1. sessionData is initialized but the context is not an Activity.
     // Expected Result:
-    // 1. EudiRQESUiError with title "Context Error" is thrown (after state transitions).
+    // 1. EudiRQESUiError with title "Context Error" is thrown.
+    // 2. The session and the state are not changed, so the host can call resume() again.
     @Test
     fun `Given Case 2, When resume is called with non-Activity context, Then Context Error is thrown`() {
         // Given
@@ -364,6 +415,8 @@ class TestEudiRQESUi {
             EudiRQESUi.resume(nonActivityContext, mockedAuthorizationCode, mockedAuthorizationState)
         }
         assertEquals("Context Error", error.title)
+        assertNull(EudiRQESUi.getSessionData().authorizationCode)
+        assertTrue(currentState() is EudiRQESUi.State.None)
     }
 
     // Case 3

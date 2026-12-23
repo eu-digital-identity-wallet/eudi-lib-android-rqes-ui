@@ -19,8 +19,8 @@ package eu.europa.ec.eudi.rqesui.domain.extension
 import android.content.Context
 import android.content.res.Resources
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
+import eu.europa.ec.eudi.rqesui.util.mockedCertificatePem
 import eu.europa.ec.eudi.rqesui.util.mockedExceptionWithMessage
-import eu.europa.ec.eudi.rqesui.util.mockedExceptionWithNoMessage
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -62,7 +62,7 @@ class TestContextExtensionsKt {
     fun `Given valid certificate bytes, When getCertificate is called, Then success result with X509Certificate is returned`() {
         // Given
         whenever(resources.openRawResource(certRawResId))
-            .thenReturn(ByteArrayInputStream(validCertificateBytes))
+            .thenReturn(ByteArrayInputStream(mockedCertificatePem.toByteArray()))
 
         // When
         val result = context.getCertificate(certRawResId)
@@ -74,12 +74,14 @@ class TestContextExtensionsKt {
     }
 
     // Case 2
-    // 1. The openRawResource call throws an exception with a localized message.
+    // 1. The openRawResource call throws an exception.
     // Expected Result:
-    // 1. The function should return a failure Result with an EudiRQESUiError containing the exception's message.
+    // 1. The function should return a failure Result with an EudiRQESUiError that names the
+    //    resource and keeps the cause.
     @Test
-    fun `Given openRawResource throws with message, When getCertificate is called, Then failure with that message is returned`() {
+    fun `Given openRawResource throws, When getCertificate is called, Then failure names the resource and keeps the cause`() {
         // Given
+        whenever(resources.getResourceEntryName(certRawResId)).thenReturn(certResourceName)
         whenever(resources.openRawResource(certRawResId))
             .thenThrow(mockedExceptionWithMessage)
 
@@ -87,33 +89,33 @@ class TestContextExtensionsKt {
         val result = context.getCertificate(certRawResId)
 
         // Then
-        assertTrue(result.isFailure)
         val exception = result.exceptionOrNull()
         assertTrue(exception is EudiRQESUiError)
-        assertEquals(mockedExceptionWithMessage.message, (exception as EudiRQESUiError).message)
-        assertEquals("Certificate Error", exception.title)
+        assertEquals("Certificate Error", (exception as EudiRQESUiError).title)
+        assertEquals("Unable to read the certificate $certResourceName", exception.message)
+        assertEquals(mockedExceptionWithMessage, exception.cause)
     }
 
     // Case 3
-    // 1. The openRawResource call throws an exception without a localized message.
+    // 1. The resource does not exist, so it has no name either.
     // Expected Result:
-    // 1. The function should return a failure Result with EudiRQESUiError containing the fallback message
-    //    referencing the resource id.
+    // 1. The function should return a failure Result with an EudiRQESUiError that gives the
+    //    resource id.
     @Test
-    fun `Given openRawResource throws without message, When getCertificate is called, Then failure with fallback message is returned`() {
+    fun `Given the resource does not exist, When getCertificate is called, Then failure gives the resource id`() {
         // Given
-        whenever(resources.openRawResource(certRawResId))
-            .thenThrow(mockedExceptionWithNoMessage)
+        val notFound = Resources.NotFoundException()
+        whenever(resources.getResourceEntryName(certRawResId)).thenThrow(notFound)
+        whenever(resources.openRawResource(certRawResId)).thenThrow(notFound)
 
         // When
         val result = context.getCertificate(certRawResId)
 
         // Then
-        assertTrue(result.isFailure)
         val exception = result.exceptionOrNull()
         assertTrue(exception is EudiRQESUiError)
-        assertEquals("Resource $certRawResId not found", (exception as EudiRQESUiError).message)
-        assertEquals("Certificate Error", exception.title)
+        assertEquals("Unable to read the certificate $certRawResId", exception?.message)
+        assertEquals(notFound, exception?.cause)
     }
 
     // Case 4
@@ -123,6 +125,7 @@ class TestContextExtensionsKt {
     @Test
     fun `Given invalid certificate bytes, When getCertificate is called, Then failure result is returned`() {
         // Given
+        whenever(resources.getResourceEntryName(certRawResId)).thenReturn(certResourceName)
         whenever(resources.openRawResource(certRawResId))
             .thenReturn(ByteArrayInputStream("not a certificate".toByteArray()))
 
@@ -138,25 +141,6 @@ class TestContextExtensionsKt {
 
     //region mock data
     private val certRawResId = 1234
-
-    // Self-signed test certificate (DER encoded, base64). This is an "Acme Co" sample
-    // certificate widely used in open-source tests (e.g., the Go standard library).
-    private val validCertificatePem = """
-        -----BEGIN CERTIFICATE-----
-        MIIBhTCCASugAwIBAgIQIRi6zePL6mKjOipn+dNuaTAKBggqhkjOPQQDAjASMRAw
-        DgYDVQQKEwdBY21lIENvMB4XDTE3MTAyMDE5NDMwNloXDTE4MTAyMDE5NDMwNlow
-        EjEQMA4GA1UEChMHQWNtZSBDbzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABD0d
-        7VNhbWvZLWPuj/RtHFjvtJBEwOkhbN/BnnE8rnZR8+sbwnc/KhCk3FhnpHZnQz7B
-        5aETbbIgmuvewdjvSBSjYzBhMA4GA1UdDwEB/wQEAwICpDATBgNVHSUEDDAKBggr
-        BgEFBQcDATAPBgNVHRMBAf8EBTADAQH/MCkGA1UdEQQiMCCCDmxvY2FsaG9zdDo1
-        NDUzgg4xMjcuMC4wLjE6NTQ1MzAKBggqhkjOPQQDAgNIADBFAiEA2zpJEPQyz6/l
-        Wf86aX6PepsntZv2GYlA5UpabfT2EZICICpJ5h/iI+i341gBmLiAFQOyTDT+/wQc
-        6MF9+Yw1Yy0t
-        -----END CERTIFICATE-----
-    """.trimIndent()
-
-    private val validCertificateBytes by lazy {
-        validCertificatePem.toByteArray()
-    }
+    private val certResourceName = "trusted_certificate"
     //endregion
 }

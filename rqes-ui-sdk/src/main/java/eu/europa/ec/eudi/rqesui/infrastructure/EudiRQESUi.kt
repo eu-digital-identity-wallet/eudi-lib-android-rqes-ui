@@ -26,7 +26,6 @@ import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.di.base.eudiRqesUiModules
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
-import eu.europa.ec.eudi.rqesui.domain.extension.decode
 import eu.europa.ec.eudi.rqesui.domain.extension.getFileName
 import eu.europa.ec.eudi.rqesui.domain.util.Constants.SDK_STATE
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
@@ -73,12 +72,12 @@ object EudiRQESUi {
     /**
      * Starts the SDK with the provided remote [RemoteUri].
      *
-     * This function initializes the SDK with the given remote [RemoteUri].
-     * If the remote [RemoteUri] is invalid throws [EudiRQESUiError].
+     * This function initializes the SDK with the given remote [RemoteUri]. Pass the link exactly
+     * as it was received: the SDK shows its error screen if it cannot retrieve the document.
      *
-     * @param context The application [Context].
+     * @param context The Activity [Context] used to launch the SDK.
      * @param remoteUri The remote url [RemoteUri] for document retrieval.
-     * @throws EudiRQESUiError If the remote [RemoteUri] is invalid.
+     * @throws EudiRQESUiError If a non-Activity context is provided. The current session is kept.
      */
     @Throws(EudiRQESUiError::class)
     fun initiate(
@@ -87,7 +86,7 @@ object EudiRQESUi {
     ) {
         initializeSDK(
             context = context,
-            remoteUri = remoteUri.uri.decode().getOrThrow()
+            remoteUri = remoteUri.uri
         )
     }
 
@@ -97,9 +96,10 @@ object EudiRQESUi {
      * This function initializes the SDK with the given document [DocumentUri].
      * If the filename cannot be determined throws [EudiRQESUiError].
      *
-     * @param context The application [Context].
+     * @param context The Activity [Context] used to launch the SDK.
      * @param documentUri The [DocumentUri] of the document to be loaded.
-     * @throws EudiRQESUiError If the filename cannot be extracted from the [DocumentUri].
+     * @throws EudiRQESUiError If a non-Activity context is provided or the filename cannot be
+     * extracted from the [DocumentUri]. The current session is kept.
      */
     @Throws(EudiRQESUiError::class)
     fun initiate(
@@ -147,13 +147,14 @@ object EudiRQESUi {
             title = SDK_NOT_INITIALIZED_TITLE,
             message = SDK_NOT_INITIALIZED_MESSAGE
         )
+        val activity = requireActivity(context)
         val updatedSession = currentSession.copy(
             authorizationCode = authorizationCode,
             authorizationState = authorizationState
         )
         sessionData = updatedSession
         setState(calculateNextState(updatedSession))
-        launchSDK(context)
+        launchSDK(activity)
     }
 
     /**
@@ -216,10 +217,11 @@ object EudiRQESUi {
      * It also resets the RQES service and authorized service instances and sets the initial state of the SDK.
      * Finally, it triggers the launch of the SDK's core functionality.
      *
-     * @param context The application context.
+     * @param context The context used to launch the SDK. Must be an Activity.
      * @param documentUri Optional URI of the document to be processed.  If provided, the document's filename is extracted.
      * @param remoteUri Optional URI representing a remote location for the document or related data.
-     * @throws EudiRQESUiError If an error occurs while extracting the document filename from the provided URI.
+     * @throws EudiRQESUiError If the provided context is not an Activity, or if an error occurs
+     * while extracting the document filename from the provided URI. Nothing is changed then.
      */
     @Throws(EudiRQESUiError::class)
     private fun initializeSDK(
@@ -227,6 +229,7 @@ object EudiRQESUi {
         documentUri: Uri? = null,
         remoteUri: Uri? = null
     ) {
+        val activity = requireActivity(context)
         val documentData = documentUri?.let {
             DocumentData(
                 documentName = it.getFileName(context).getOrThrow(),
@@ -252,7 +255,7 @@ object EudiRQESUi {
             )
         )
 
-        launchSDK(context)
+        launchSDK(activity)
     }
 
     /**
@@ -261,24 +264,22 @@ object EudiRQESUi {
      * This function starts the EudiRQESContainer activity, which hosts the SDK's UI.
      * It passes the current state of the SDK to the activity using an intent extra.
      *
-     * @param context The context used to launch the activity. Must be an Activity.
-     *
-     * @throws EudiRQESUiError If the provided context is not an Activity.
+     * @param activity The [Activity] used to launch the SDK.
      */
-    @Throws(EudiRQESUiError::class)
-    private fun launchSDK(context: Context) {
-        if (context as? Activity != null) {
-            val intent = Intent(context, EudiRQESContainer::class.java).apply {
-                putExtra(SDK_STATE, getState())
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } else {
-            throw EudiRQESUiError(
-                title = "Context Error",
-                message = "Context passed is not an Activity."
-            )
+    private fun launchSDK(activity: Activity) {
+        val intent = Intent(activity, EudiRQESContainer::class.java).apply {
+            putExtra(SDK_STATE, getState())
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        activity.startActivity(intent)
+    }
+
+    @Throws(EudiRQESUiError::class)
+    private fun requireActivity(context: Context): Activity {
+        return context as? Activity ?: throw EudiRQESUiError(
+            title = "Context Error",
+            message = "Context passed is not an Activity."
+        )
     }
 
     /**
