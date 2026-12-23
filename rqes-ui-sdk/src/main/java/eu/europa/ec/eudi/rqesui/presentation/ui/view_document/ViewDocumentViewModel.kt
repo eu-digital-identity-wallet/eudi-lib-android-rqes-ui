@@ -24,10 +24,12 @@ import eu.europa.ec.eudi.rqesui.presentation.architecture.ViewEvent
 import eu.europa.ec.eudi.rqesui.presentation.architecture.ViewSideEffect
 import eu.europa.ec.eudi.rqesui.presentation.architecture.ViewState
 import eu.europa.ec.eudi.rqesui.presentation.entities.config.ViewDocumentUiConfig
+import eu.europa.ec.eudi.rqesui.presentation.ui.component.content.ContentErrorConfig
 
 internal data class State(
     val config: ViewDocumentUiConfig,
     val isLoading: Boolean = false,
+    val error: ContentErrorConfig? = null,
     val buttonText: String,
 ) : ViewState
 
@@ -35,6 +37,8 @@ internal sealed class Event : ViewEvent {
     data object Pop : Event()
     data object BottomBarButtonPressed : Event()
     data class LoadingStateChanged(val isLoading: Boolean) : Event()
+    data object DocumentLoadFailed : Event()
+    data object DismissError : Event()
 }
 
 internal sealed class Effect : ViewSideEffect {
@@ -76,6 +80,32 @@ internal class ViewDocumentViewModel(
             is Event.LoadingStateChanged -> {
                 setState {
                     copy(isLoading = event.isLoading)
+                }
+            }
+
+            is Event.DocumentLoadFailed -> {
+                setState {
+                    copy(
+                        isLoading = false,
+                        error = ContentErrorConfig(
+                            errorTitle = resourceProvider.genericErrorTitle(),
+                            errorSubTitle = resourceProvider.genericErrorMessage(),
+                            onCancel = {
+                                setEvent(Event.DismissError)
+                                setEvent(Event.Pop)
+                            },
+                            onRetry = {
+                                setEvent(Event.DismissError)
+                                setEvent(Event.LoadingStateChanged(isLoading = true))
+                            }
+                        )
+                    )
+                }
+            }
+
+            is Event.DismissError -> {
+                setState {
+                    copy(error = null)
                 }
             }
         }

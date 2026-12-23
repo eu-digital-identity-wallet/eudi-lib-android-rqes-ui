@@ -32,6 +32,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.ahmer.pdfviewer.PDFView
+import com.ahmer.pdfviewer.listener.OnErrorListener
 import com.ahmer.pdfviewer.listener.OnLoadCompleteListener
 import eu.europa.ec.eudi.rqesui.domain.extension.toUriOrEmpty
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
@@ -65,6 +66,7 @@ internal fun ViewDocumentScreen(
             state = state
         ),
         navigatableAction = ScreenNavigateAction.BACKABLE,
+        contentErrorConfig = state.error,
         onBack = {
             viewModel.setEvent(Event.Pop)
         }
@@ -109,6 +111,11 @@ private fun Content(
                         .onLoad(object : OnLoadCompleteListener {
                             override fun loadComplete(totalPages: Int) {
                                 onEventSend(Event.LoadingStateChanged(isLoading = false))
+                            }
+                        })
+                        .onError(object : OnErrorListener {
+                            override fun onError(t: Throwable?) {
+                                onEventSend(Event.DocumentLoadFailed)
                             }
                         })
                         .load()
