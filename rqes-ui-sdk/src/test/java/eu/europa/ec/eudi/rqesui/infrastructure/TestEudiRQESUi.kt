@@ -29,10 +29,15 @@ import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
+import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationState
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedLocalFileUri
+import eu.europa.ec.eudi.rqesui.util.runFlowTest
+import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -41,6 +46,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.KoinApplication
@@ -60,6 +66,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
 class TestEudiRQESUi {
+
+    @get:Rule
+    val coroutineRule = CoroutineTestRule()
 
     @Mock
     private lateinit var config: EudiRQESUiConfig
@@ -142,6 +151,26 @@ class TestEudiRQESUi {
         whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
         whenever(cursor.moveToFirst()).thenReturn(true)
         whenever(cursor.getString(0)).thenReturn(name)
+    }
+
+    private fun openSession() {
+        mockFileNameLookup(activity)
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+    }
+
+    private fun openAuthorizedSession() {
+        openSession()
+        EudiRQESUi.setRqesService(rqesService)
+        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+    }
+
+    private fun assertSessionForgotten() {
+        assertThrows(EudiRQESUiError::class.java) { EudiRQESUi.getSessionData() }
+        assertNull(EudiRQESUi.getRqesService())
+        assertNull(EudiRQESUi.getAuthorizedService())
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+        assertTrue(currentState() is EudiRQESUi.State.None)
     }
 
     //region setup
@@ -559,6 +588,112 @@ class TestEudiRQESUi {
     }
     //endregion
 
+    //region reset
+    // Case 1
+    // 1. A signing session is open, with an authorized service.
+    // 2. The host calls reset().
+    // Expected Result:
+    // 1. The session, the services and the outcome are forgotten and the state is None.
+    // 2. The SDK screen is told to close.
+    @Test
+    fun `Given Case 1, When reset is called, Then the session is forgotten and the screen is told to close`() =
+        coroutineRule.runTest {
+            // Given
+            openAuthorizedSession()
+
+            EudiRQESUi.resetFlow.runFlowTest {
+                // When
+                EudiRQESUi.reset()
+
+                // Then
+                awaitItem()
+                assertSessionForgotten()
+            }
+        }
+
+    // Case 2
+    // 1. The host has called reset().
+    // 2. The redirect of the browser arrives afterwards.
+    // Expected Result:
+    // 1. resume() throws EudiRQESUiError and does not start the SDK screen.
+    @Test
+    fun `Given Case 2, When resume is called after reset, Then EudiRQESUiError is thrown`() {
+        // Given
+        openAuthorizedSession()
+        EudiRQESUi.reset()
+
+        // When
+        val error = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+        }
+
+        // Then
+        assertEquals("EudiRQESUi Error", error.title)
+        verify(activity, times(1)).startActivity(any<Intent>())
+    }
+
+    // Case 3
+    // 1. A signing session is open.
+    // 2. The user leaves the SDK, so the SDK ends the session itself.
+    // Expected Result:
+    // 1. The session is forgotten.
+    // 2. The SDK screen is not told to close: it is closing already.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Given Case 3, When endSession is called, Then the session is forgotten without a reset signal`() =
+        coroutineRule.runTest {
+            // Given
+            openAuthorizedSession()
+
+            EudiRQESUi.resetFlow.runFlowTest {
+                // When
+                EudiRQESUi.endSession()
+
+                // Then
+                assertSessionForgotten()
+                coroutineRule.testScope.runCurrent()
+                expectNoEvents()
+            }
+        }
+
+    // Case 4
+    // 1. setup() was called and no session is open.
+    // Expected Result:
+    // 1. reset() has no effect on the configuration.
+    @Test
+    fun `Given Case 4, When reset is called without a session, Then the configuration is kept`() {
+        // Given
+        whenever(config.printLogs).thenReturn(false)
+        EudiRQESUi.setup(application = RuntimeEnvironment.getApplication(), config = config)
+
+        // When
+        EudiRQESUi.reset()
+
+        // Then
+        assertEquals(config, EudiRQESUi.getEudiRQESUiConfig())
+    }
+
+    // Case 5
+    // 1. The host has called reset() while the SDK waits for the QTSP or the relying party.
+    // 2. The answers arrive afterwards.
+    // Expected Result:
+    // 1. They are not kept.
+    @Test
+    fun `Given Case 5, When results arrive after reset, Then they are not kept`() {
+        // Given
+        openAuthorizedSession()
+        EudiRQESUi.reset()
+
+        // When
+        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+
+        // Then
+        assertNull(EudiRQESUi.getAuthorizedService())
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+    }
+    //endregion
+
     //region internal getters and setters
     @Test
     fun `Given no service, When setRqesService is called, Then getRqesService returns the service`() {
@@ -575,6 +710,7 @@ class TestEudiRQESUi {
     @Test
     fun `Given no authorized service, When setAuthorizedService is called, Then getAuthorizedService returns the service`() {
         // Given
+        openSession()
         assertNull(EudiRQESUi.getAuthorizedService())
 
         // When
@@ -587,6 +723,7 @@ class TestEudiRQESUi {
     @Test
     fun `Given no outcome, When setRemoteResolutionOutcome is called, Then getRemoteResolutionOutcome returns the outcome`() {
         // Given
+        openSession()
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
 
         // When

@@ -1298,6 +1298,7 @@ class TestOptionsSelectionViewModel {
     // rqesService object as argument.
     // Case 3 Expected Result:
     // 1. The service authorization URL should be fetched, triggering Effect.OpenUrl with the authorization Uri.
+    // 2. The SDK pauses, which keeps the session.
     @Test
     fun `Given Case 3, When setEvent for FetchServiceAuthorizationUrl is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -1315,6 +1316,7 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertTrue(awaitItem() is Effect.OpenUrl)
+                assertEquals(Effect.Navigation.Pause, awaitItem())
             }
         }
 
@@ -1488,9 +1490,9 @@ class TestOptionsSelectionViewModel {
     // Case 1
     // The function `setEvent` is tested to ensure that when the event `Event.BottomBarButtonPressed` is triggered
     // Case 1 Expected Result:
-    // 1. The given uri should be opened and the activity should finish
+    // 1. The given uri should be opened and the SDK should pause, which keeps the session
     @Test
-    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened and the SDK finishes`() =
+    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened and the SDK pauses`() =
         coroutineRule.runTest {
             // When
             viewModel.setEvent(
@@ -1500,7 +1502,7 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertEquals(Effect.OpenUrl(mockedUri.toUriOrEmpty()), awaitItem())
-                assertEquals(Effect.Navigation.Finish, awaitItem())
+                assertEquals(Effect.Navigation.Pause, awaitItem())
             }
         }
 

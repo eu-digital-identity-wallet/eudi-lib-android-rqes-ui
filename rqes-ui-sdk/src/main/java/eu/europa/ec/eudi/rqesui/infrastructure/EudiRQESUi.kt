@@ -32,6 +32,9 @@ import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
 import eu.europa.ec.eudi.rqesui.presentation.ui.container.EudiRQESContainer
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.parcelize.Parcelize
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -59,6 +62,13 @@ object EudiRQESUi {
     private var rqesService: RQESService? = null
     private var authorizedService: RQESService.Authorized? = null
     private var remoteResolutionOutcome: ResolutionOutcome? = null
+
+    private val _resetFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Emits when the host ends the session with [reset], so that the SDK closes its screen.
+     */
+    internal val resetFlow: SharedFlow<Unit> = _resetFlow.asSharedFlow()
 
     fun setup(
         application: Application,
@@ -158,6 +168,32 @@ object EudiRQESUi {
     }
 
     /**
+     * Ends the signing session, for example when the user logs out of the host app.
+     *
+     * The SDK closes its screen and forgets the document, the authorization with the QTSP and the
+     * signed document. A redirect that arrives later is refused: [resume] throws an
+     * [EudiRQESUiError] until one of the `initiate()` methods starts a new session.
+     *
+     * The SDK does the same by itself when the user finishes or cancels the signing. Calling this
+     * function without a session has no effect.
+     */
+    fun reset() {
+        endSession()
+        _resetFlow.tryEmit(Unit)
+    }
+
+    /**
+     * Forgets everything that belongs to the current session. The configuration is kept.
+     */
+    internal fun endSession() {
+        sessionData = null
+        rqesService = null
+        authorizedService = null
+        remoteResolutionOutcome = null
+        setState(State.None)
+    }
+
+    /**
      * Retrieves the configuration for the EudiRQESUi.
      *
      * This function throws an [EudiRQESUiError] if the EudiRQESUi has not been initialized
@@ -182,16 +218,26 @@ object EudiRQESUi {
         return rqesService
     }
 
+    /**
+     * Keeps the authorization with the QTSP, unless the session has ended in the meantime.
+     */
     internal fun setAuthorizedService(authorizedService: RQESService.Authorized) {
-        this.authorizedService = authorizedService
+        if (isSessionOpen()) {
+            this.authorizedService = authorizedService
+        }
     }
 
     internal fun getAuthorizedService(): RQESService.Authorized? {
         return authorizedService
     }
 
+    /**
+     * Keeps the outcome of the document retrieval, unless the session has ended in the meantime.
+     */
     internal fun setRemoteResolutionOutcome(resolutionOutcome: ResolutionOutcome) {
-        this.remoteResolutionOutcome = resolutionOutcome
+        if (isSessionOpen()) {
+            this.remoteResolutionOutcome = resolutionOutcome
+        }
     }
 
     internal fun getRemoteResolutionOutcome(): ResolutionOutcome? {
@@ -201,6 +247,8 @@ object EudiRQESUi {
     internal fun setSessionData(sessionData: SessionData) {
         this.sessionData = sessionData
     }
+
+    internal fun isSessionOpen(): Boolean = sessionData != null
 
     internal fun getSessionData(): SessionData {
         return sessionData ?: throw EudiRQESUiError(
@@ -237,6 +285,8 @@ object EudiRQESUi {
             )
         }
 
+        endSession()
+
         sessionData = SessionData(
             file = documentData,
             remoteUrl = remoteUri,
@@ -244,10 +294,6 @@ object EudiRQESUi {
             authorizationCode = null,
             authorizationState = null,
         )
-
-        rqesService = null
-        authorizedService = null
-        remoteResolutionOutcome = null
 
         setState(
             State.Initial(

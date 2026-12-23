@@ -25,6 +25,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.core.graphics.createBitmap
+import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
 import eu.europa.ec.eudi.rqesui.presentation.ui.container.EudiRQESContainer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,20 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 
+/**
+ * Ends the signing session and closes the SDK.
+ */
 internal fun Context.finish() {
+    (this as? EudiRQESContainer)?.let { container ->
+        EudiRQESUi.endSession()
+        container.finish()
+    }
+}
+
+/**
+ * Closes the SDK while the user is in the browser. The session is kept for [EudiRQESUi.resume].
+ */
+internal fun Context.pause() {
     (this as? EudiRQESContainer)?.finish()
 }
 

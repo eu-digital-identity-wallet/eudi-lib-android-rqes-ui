@@ -111,6 +111,7 @@ internal sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
         data class SwitchScreen(val screenRoute: String) : Navigation()
         data object Finish : Navigation()
+        data object Pause : Navigation()
     }
 
     data object ShowBottomSheet : Effect()
@@ -211,7 +212,7 @@ internal class OptionsSelectionViewModel(
 
             is Event.BottomBarButtonPressed -> {
                 setEffect { Effect.OpenUrl(uri = event.uri) }
-                setEffect { Effect.Navigation.Finish }
+                setEffect { Effect.Navigation.Pause }
             }
 
             is Event.BottomSheet.QtspSelectedOnDoneButtonPressed -> {
@@ -561,7 +562,7 @@ internal class OptionsSelectionViewModel(
                         copy(isLoading = false)
                     }
                     setEffect { Effect.OpenUrl(uri = response.authorizationUrl) }
-                    setEffect { Effect.Navigation.Finish }
+                    setEffect { Effect.Navigation.Pause }
                 }
             }
         }

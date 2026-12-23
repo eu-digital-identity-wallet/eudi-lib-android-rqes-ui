@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
@@ -40,6 +41,7 @@ import eu.europa.ec.eudi.rqesui.presentation.navigation.SdkScreens
 import eu.europa.ec.eudi.rqesui.presentation.navigation.helper.generateComposableArguments
 import eu.europa.ec.eudi.rqesui.presentation.navigation.helper.generateComposableNavigationLink
 import eu.europa.ec.eudi.rqesui.presentation.router.sdkGraph
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.core.annotation.KoinExperimentalAPI
 
@@ -48,13 +50,24 @@ internal class EudiRQESContainer : ComponentActivity() {
     private val routerHost: RouterHost by inject()
     private val uiSerializer: UiSerializer by inject()
 
+    /**
+     * Shows the screen of the session. Without a session the activity closes at once: the host has
+     * ended it, or Android restores the activity after it had closed the app.
+     */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EudiRQESUi.isSessionOpen()) {
+            finish()
+            return
+        }
         enableEdgeToEdge()
         setContent {
             Content(intent) {
                 sdkGraph(it)
             }
+        }
+        lifecycleScope.launch {
+            EudiRQESUi.resetFlow.collect { finish() }
         }
     }
 

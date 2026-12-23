@@ -46,6 +46,7 @@ import eu.europa.ec.eudi.rqesui.presentation.entities.config.OptionsSelectionScr
 import eu.europa.ec.eudi.rqesui.presentation.entities.config.OptionsSelectionUiConfig
 import eu.europa.ec.eudi.rqesui.presentation.extension.finish
 import eu.europa.ec.eudi.rqesui.presentation.extension.openUrl
+import eu.europa.ec.eudi.rqesui.presentation.extension.pause
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.AppIcons
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.SelectionItem
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.content.ContentScreen
@@ -117,6 +118,7 @@ internal fun OptionsSelectionScreen(
                 when (navigationEffect) {
                     is Effect.Navigation.SwitchScreen -> navController.navigate(navigationEffect.screenRoute)
                     is Effect.Navigation.Finish -> context.finish()
+                    is Effect.Navigation.Pause -> context.pause()
                 }
             },
             paddingValues = paddingValues,
