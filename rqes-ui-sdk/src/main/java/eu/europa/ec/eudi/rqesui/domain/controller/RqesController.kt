@@ -48,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 internal interface RqesController {
 
@@ -84,6 +85,8 @@ internal interface RqesController {
         originalDocumentName: String,
         signedDocuments: SignedDocuments,
     ): EudiRqesSaveSignedDocumentsPartialState
+
+    fun setSignedDocumentShared()
 }
 
 internal class RqesControllerImpl(
@@ -132,11 +135,13 @@ internal class RqesControllerImpl(
         return withContext(dispatcher) {
             runCatching {
 
-                eudiRQESUi.getSessionData().file?.let {
+                val sessionData = eudiRQESUi.getSessionData()
+
+                sessionData.file?.let {
                     return@runCatching getSelectedFile()
                 }
 
-                eudiRQESUi.getSessionData().remoteUrl?.let {
+                sessionData.remoteUrl?.let {
 
                     val documentRetrievalConfig = eudiRQESUi
                         .getEudiRQESUiConfig()
@@ -189,11 +194,10 @@ internal class RqesControllerImpl(
                         )
                     }
 
-                    eudiRQESUi.setRemoteResolutionOutcome(
-                        resolutionOutcome
-                    )
-                    eudiRQESUi.setSessionData(
-                        eudiRQESUi.getSessionData().copy(file = document)
+                    eudiRQESUi.setRetrievedDocument(
+                        session = sessionData,
+                        document = document,
+                        resolutionOutcome = resolutionOutcome
                     )
 
                     return@runCatching EudiRqesGetSelectedFilePartialState.Success(
@@ -395,12 +399,19 @@ internal class RqesControllerImpl(
     ): EudiRqesGetCredentialAuthorizationUrlPartialState {
         return withContext(dispatcher) {
             runCatching {
-                eudiRQESUi.getSessionData().file?.let { safeSelectedFile ->
+                val sessionData = eudiRQESUi.getSessionData()
+                safeLet(
+                    sessionData.file,
+                    sessionData.qtsp
+                ) { safeSelectedFile, safeSelectedQtsp ->
 
                     val fileToBeSigned = uriToFile(
                         context = resourceProvider.provideContext(),
                         uri = safeSelectedFile.uri,
-                        fileName = safeSelectedFile.documentName
+                        destination = File(
+                            resourceProvider.getDocumentsCache(),
+                            safeSelectedFile.documentName
+                        )
                     ).getOrThrow()
 
                     // Prepare the documents to sign
@@ -408,6 +419,9 @@ internal class RqesControllerImpl(
                         UnsignedDocument(
                             label = safeSelectedFile.documentName,
                             file = fileToBeSigned,
+                            signingConfig = UnsignedDocument.Config.DEFAULT.copy(
+                                conformanceLevel = safeSelectedQtsp.conformanceLevel
+                            ),
                         )
                     )
 
@@ -559,6 +573,10 @@ internal class RqesControllerImpl(
         }
     }
 
+    override fun setSignedDocumentShared() {
+        eudiRQESUi.setSignedDocumentShared()
+    }
+
     private fun createRqesService(qtspData: QtspData): EudiRqesCreateServicePartialState {
         return runCatching {
             val signingLogger = eudiRQESUi.getEudiRQESUiConfig().signingLogger
@@ -577,6 +595,7 @@ internal class RqesControllerImpl(
                     ),
                     authFlowRedirectionURI = qtspData.authFlowRedirectionURI,
                     tsaurl = qtspData.tsaUrl,
+                    includeRevocationInfo = qtspData.shouldIncludeRevocationInfo,
                 ),
                 outputPathDir = resourceProvider.getSignedDocumentsCache().absolutePath,
                 hashAlgorithm = qtspData.hashAlgorithm,

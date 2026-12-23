@@ -17,6 +17,7 @@
 package eu.europa.ec.eudi.rqesui.infrastructure
 
 import android.app.Activity
+import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -26,20 +27,30 @@ import android.provider.OpenableColumns
 import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
+import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
+import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationState
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedLocalFileUri
+import eu.europa.ec.eudi.rqesui.util.mockedUri
+import eu.europa.ec.eudi.rqesui.util.runFlowTest
+import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.KoinApplication
@@ -55,10 +66,15 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.time.Duration.Companion.hours
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
 class TestEudiRQESUi {
+
+    @get:Rule
+    val coroutineRule = CoroutineTestRule()
 
     @Mock
     private lateinit var config: EudiRQESUiConfig
@@ -92,9 +108,13 @@ class TestEudiRQESUi {
 
     private lateinit var closeable: AutoCloseable
 
+    private val retrievedDocument =
+        DocumentData(documentName = mockedDocumentName, uri = Uri.parse(mockedUri))
+
     @Before
     fun setUp() {
         closeable = MockitoAnnotations.openMocks(this)
+        whenever(activity.cacheDir).thenReturn(RuntimeEnvironment.getApplication().cacheDir)
         // Stop any Koin instance that may have been started by another test class.
         GlobalContext.stopKoin()
         // Reset the EudiRQESUi singleton's mutable state so each test starts clean.
@@ -125,6 +145,7 @@ class TestEudiRQESUi {
         setField("rqesService", null)
         setField("authorizedService", null)
         setField("remoteResolutionOutcome", null)
+        setField("cacheDir", null)
     }
 
     /** Reads the private `state` field via reflection for assertion in state-machine tests. */
@@ -141,6 +162,49 @@ class TestEudiRQESUi {
         whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
         whenever(cursor.moveToFirst()).thenReturn(true)
         whenever(cursor.getString(0)).thenReturn(name)
+    }
+
+    private fun openSession() {
+        mockFileNameLookup(activity)
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+    }
+
+    private fun openAuthorizedSession() {
+        openSession()
+        EudiRQESUi.setRqesService(rqesService)
+        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setRetrievedDocument(
+            session = EudiRQESUi.getSessionData(),
+            document = retrievedDocument,
+            resolutionOutcome = resolutionOutcome
+        )
+    }
+
+    private fun openSessionWithFiles(): List<File> {
+        openAuthorizedSession()
+        return createSessionFiles(activity.cacheDir)
+    }
+
+    private fun getApplication(
+        mainProcess: String = Application.getProcessName()
+    ): Application = RuntimeEnvironment.getApplication().apply {
+        applicationInfo.processName = mainProcess
+    }
+
+    private fun createSessionFiles(cacheDir: File): List<File> = listOf(
+        FileHelper.getDocumentsFolder(cacheDir),
+        FileHelper.getDownloadsFolder(cacheDir),
+        FileHelper.getSignedDocumentsFolder(cacheDir),
+    ).map { folder ->
+        folder.resolve(mockedDocumentName).apply { writeText("content") }
+    }
+
+    private fun assertSessionForgotten() {
+        assertThrows(EudiRQESUiError::class.java) { EudiRQESUi.getSessionData() }
+        assertNull(EudiRQESUi.getRqesService())
+        assertNull(EudiRQESUi.getAuthorizedService())
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+        assertTrue(currentState() is EudiRQESUi.State.None)
     }
 
     //region setup
@@ -283,6 +347,55 @@ class TestEudiRQESUi {
             EudiRQESUi.initiate(activity, DocumentUri(uri))
         }
     }
+
+    // Case 4
+    // 1. A signing session is open.
+    // 2. initiate() is called with a non-Activity context, for a local and for a remote document.
+    // Expected Result:
+    // 1. EudiRQESUiError with title "Context Error" is thrown and the open session is kept.
+    @Test
+    fun `Given Case 4, When initiate is called with a non-Activity context, Then the open session is kept`() {
+        // Given
+        mockFileNameLookup(activity)
+        mockFileNameLookup(nonActivityContext)
+        val uri = Uri.parse(mockedLocalFileUri)
+        EudiRQESUi.initiate(activity, DocumentUri(uri))
+        val openSession = EudiRQESUi.getSessionData()
+
+        // When
+        val localError = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(nonActivityContext, DocumentUri(uri))
+        }
+        val remoteError = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(nonActivityContext, RemoteUri(uri))
+        }
+
+        // Then
+        assertEquals("Context Error", localError.title)
+        assertEquals("Context Error", remoteError.title)
+        assertSame(openSession, EudiRQESUi.getSessionData())
+    }
+
+    // Case 5
+    // 1. A session is open and the name of the next document cannot be read.
+    // Expected Result:
+    // 1. The error is thrown and the open session is kept.
+    @Test
+    fun `Given Case 5, When initiate is called with a document without a name, Then the open session is kept`() {
+        // Given
+        openSession()
+        val openSession = EudiRQESUi.getSessionData()
+        mockFileNameLookup(activity, name = null)
+
+        // When
+        val error = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+        }
+
+        // Then
+        assertEquals("File Error", error.title)
+        assertSame(openSession, EudiRQESUi.getSessionData())
+    }
     //endregion
 
     //region initiate(remoteUri)
@@ -324,6 +437,27 @@ class TestEudiRQESUi {
         }
         assertEquals("Context Error", error.title)
     }
+
+    // Case 3
+    // 1. Activity context with a link whose request_uri has its own encoded query.
+    // Expected Result:
+    // 1. The link is kept as it was received, so request_uri is read in full.
+    @Test
+    fun `Given Case 3, When initiate is called with an encoded request_uri, Then the link is not decoded`() {
+        // Given
+        val requestUri = "https://example.org/request?id=1&part=2"
+        val uri = Uri.parse(
+            "eudi-rqes://example.org?request_uri=${Uri.encode(requestUri)}&client_id=example.org"
+        )
+
+        // When
+        EudiRQESUi.initiate(activity, RemoteUri(uri))
+
+        // Then
+        val remoteUrl = EudiRQESUi.getSessionData().remoteUrl
+        assertEquals(uri, remoteUrl)
+        assertEquals(requestUri, remoteUrl?.getQueryParameter("request_uri"))
+    }
     //endregion
 
     //region resume
@@ -343,7 +477,8 @@ class TestEudiRQESUi {
     // Case 2
     // 1. sessionData is initialized but the context is not an Activity.
     // Expected Result:
-    // 1. EudiRQESUiError with title "Context Error" is thrown (after state transitions).
+    // 1. EudiRQESUiError with title "Context Error" is thrown.
+    // 2. The session and the state are not changed, so the host can call resume() again.
     @Test
     fun `Given Case 2, When resume is called with non-Activity context, Then Context Error is thrown`() {
         // Given
@@ -364,6 +499,8 @@ class TestEudiRQESUi {
             EudiRQESUi.resume(nonActivityContext, mockedAuthorizationCode, mockedAuthorizationState)
         }
         assertEquals("Context Error", error.title)
+        assertNull(EudiRQESUi.getSessionData().authorizationCode)
+        assertTrue(currentState() is EudiRQESUi.State.None)
     }
 
     // Case 3
@@ -506,6 +643,273 @@ class TestEudiRQESUi {
     }
     //endregion
 
+    //region reset
+    // Case 1
+    // 1. A signing session is open, with an authorized service.
+    // 2. The host calls reset().
+    // Expected Result:
+    // 1. The session, the services and the outcome are forgotten and the state is None.
+    // 2. The SDK screen is told to close.
+    @Test
+    fun `Given Case 1, When reset is called, Then the session is forgotten and the screen is told to close`() =
+        coroutineRule.runTest {
+            // Given
+            openAuthorizedSession()
+
+            EudiRQESUi.resetFlow.runFlowTest {
+                // When
+                EudiRQESUi.reset()
+
+                // Then
+                awaitItem()
+                assertSessionForgotten()
+            }
+        }
+
+    // Case 2
+    // 1. The host has called reset().
+    // 2. The redirect of the browser arrives afterwards.
+    // Expected Result:
+    // 1. resume() throws EudiRQESUiError and does not start the SDK screen.
+    @Test
+    fun `Given Case 2, When resume is called after reset, Then EudiRQESUiError is thrown`() {
+        // Given
+        openAuthorizedSession()
+        EudiRQESUi.reset()
+
+        // When
+        val error = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+        }
+
+        // Then
+        assertEquals("EudiRQESUi Error", error.title)
+        verify(activity, times(1)).startActivity(any<Intent>())
+    }
+
+    // Case 3
+    // 1. A signing session is open.
+    // 2. The user leaves the SDK, so the SDK ends the session itself.
+    // Expected Result:
+    // 1. The session is forgotten.
+    // 2. The SDK screen is not told to close: it is closing already.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Given Case 3, When endSession is called, Then the session is forgotten without a reset signal`() =
+        coroutineRule.runTest {
+            // Given
+            openAuthorizedSession()
+
+            EudiRQESUi.resetFlow.runFlowTest {
+                // When
+                EudiRQESUi.endSession()
+
+                // Then
+                assertSessionForgotten()
+                coroutineRule.testScope.runCurrent()
+                expectNoEvents()
+            }
+        }
+
+    // Case 4
+    // 1. setup() was called and no session is open.
+    // Expected Result:
+    // 1. reset() has no effect on the configuration.
+    @Test
+    fun `Given Case 4, When reset is called without a session, Then the configuration is kept`() {
+        // Given
+        whenever(config.printLogs).thenReturn(false)
+        EudiRQESUi.setup(application = RuntimeEnvironment.getApplication(), config = config)
+
+        // When
+        EudiRQESUi.reset()
+
+        // Then
+        assertEquals(config, EudiRQESUi.getEudiRQESUiConfig())
+    }
+
+    // Case 5
+    // 1. The host has called reset() while the SDK waits for the QTSP or the relying party.
+    // 2. The answers arrive afterwards.
+    // Expected Result:
+    // 1. They are not kept.
+    @Test
+    fun `Given Case 5, When results arrive after reset, Then they are not kept`() {
+        // Given
+        openAuthorizedSession()
+        val session = EudiRQESUi.getSessionData()
+        EudiRQESUi.reset()
+
+        // When
+        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
+
+        // Then
+        assertFalse(EudiRQESUi.isSessionOpen())
+        assertNull(EudiRQESUi.getAuthorizedService())
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+    }
+
+    // Case 6
+    // 1. A new session starts while the document of the earlier one is retrieved.
+    // Expected Result:
+    // 1. The new session keeps its own document.
+    @Test
+    fun `Given Case 6, When a document arrives after initiate, Then the new session does not get it`() {
+        // Given
+        EudiRQESUi.initiate(activity, RemoteUri(Uri.parse(mockedUri)))
+        val session = EudiRQESUi.getSessionData()
+        openSession()
+
+        // When
+        EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
+
+        // Then
+        assertEquals(mockedDocumentName, EudiRQESUi.getSessionData().file?.documentName)
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+    }
+    //endregion
+
+    //region files of the session
+    // Case 1
+    // 1. The files of an earlier session are left, because the app was closed.
+    // Expected Result:
+    // 1. setup() deletes them, except the signed document, which another app may still have to read.
+    @Test
+    fun `Given Case 1, When setup is called, Then the files of the earlier session are deleted`() {
+        // Given
+        val application = getApplication()
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(listOf(sessionFiles.last()), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 2
+    // 1. The host has a second process, which runs setup() too.
+    // Expected Result:
+    // 1. The files stay, because they can belong to a session of the main process.
+    @Test
+    fun `Given Case 2, When setup is called in another process, Then the files are kept`() {
+        // Given
+        val application = getApplication(mainProcess = "main")
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(sessionFiles, sessionFiles.filter { it.exists() })
+    }
+
+    // Case 3
+    // 1. A session is open and the host calls setup() again.
+    // Expected Result:
+    // 1. The files stay, because the session still needs them.
+    @Test
+    fun `Given Case 3, When setup is called during a session, Then the files are kept`() {
+        // Given
+        openAuthorizedSession()
+        val application = getApplication()
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(sessionFiles, sessionFiles.filter { it.exists() })
+    }
+
+    // Case 4
+    // 1. The user has shared the signed document and finishes.
+    // 2. A new session starts, and another one a day later.
+    // Expected Result:
+    // 1. Only the signed document stays when the session ends.
+    // 2. The session a day later deletes it.
+    @Test
+    fun `Given Case 4, When the document was shared, Then it stays for a day`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+        EudiRQESUi.setSignedDocumentShared()
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertEquals(listOf(sessionFiles.last()), sessionFiles.filter { it.exists() })
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertTrue(sessionFiles.last().exists())
+
+        // When
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+
+        // Then
+        assertTrue(sessionFiles.last().exists())
+        assertFalse(EudiRQESUi.getSessionData().isSignedDocumentShared)
+
+        // When
+        sessionFiles.last()
+            .setLastModified(System.currentTimeMillis() - 25.hours.inWholeMilliseconds)
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+
+        // Then
+        assertFalse(sessionFiles.last().exists())
+    }
+
+    // Case 5
+    // 1. The user finishes without sharing the signed document.
+    // Expected Result:
+    // 1. Every file of the session is deleted.
+    @Test
+    fun `Given Case 5, When the document was not shared, Then every file is deleted at the end`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertEquals(emptyList<File>(), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 6
+    // 1. The user has shared the signed document, and the host ends the session.
+    // Expected Result:
+    // 1. Every file of the session is deleted, the shared document too.
+    @Test
+    fun `Given Case 6, When reset is called, Then the shared document is deleted too`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+        EudiRQESUi.setSignedDocumentShared()
+
+        // When
+        EudiRQESUi.reset()
+
+        // Then
+        assertEquals(emptyList<File>(), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 7
+    // 1. The host has ended the session while the user taps Share.
+    // Expected Result:
+    // 1. Nothing happens: there is no session to change.
+    @Test
+    fun `Given Case 7, When setSignedDocumentShared is called without a session, Then no session is created`() {
+        // When
+        EudiRQESUi.setSignedDocumentShared()
+
+        // Then
+        assertThrows(EudiRQESUiError::class.java) { EudiRQESUi.getSessionData() }
+    }
+    //endregion
+
     //region internal getters and setters
     @Test
     fun `Given no service, When setRqesService is called, Then getRqesService returns the service`() {
@@ -522,6 +926,7 @@ class TestEudiRQESUi {
     @Test
     fun `Given no authorized service, When setAuthorizedService is called, Then getAuthorizedService returns the service`() {
         // Given
+        openSession()
         assertNull(EudiRQESUi.getAuthorizedService())
 
         // When
@@ -532,14 +937,20 @@ class TestEudiRQESUi {
     }
 
     @Test
-    fun `Given no outcome, When setRemoteResolutionOutcome is called, Then getRemoteResolutionOutcome returns the outcome`() {
+    fun `Given an open session, When setRetrievedDocument is called, Then the document and the outcome are kept`() {
         // Given
+        openSession()
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
 
         // When
-        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+        EudiRQESUi.setRetrievedDocument(
+            session = EudiRQESUi.getSessionData(),
+            document = retrievedDocument,
+            resolutionOutcome = resolutionOutcome
+        )
 
         // Then
+        assertEquals(retrievedDocument, EudiRQESUi.getSessionData().file)
         assertEquals(resolutionOutcome, EudiRQESUi.getRemoteResolutionOutcome())
     }
 

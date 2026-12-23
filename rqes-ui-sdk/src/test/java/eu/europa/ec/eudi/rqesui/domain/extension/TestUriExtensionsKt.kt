@@ -24,16 +24,14 @@ import android.provider.OpenableColumns
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedExceptionWithMessage
-import eu.europa.ec.eudi.rqesui.util.mockedExceptionWithNoMessage
-import eu.europa.ec.eudi.rqesui.util.mockedUri
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
-import org.mockito.Mockito.mockStatic
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -133,69 +131,97 @@ class TestUriExtensionsKt {
         val exception = fileNameResult.exceptionOrNull()
         assertTrue(exception is EudiRQESUiError)
     }
-    //endregion
 
-    //region decode
-    // Case 1
-    // 1. A valid Uri is decoded successfully via Uri.decode.
-    // Expected Result:
-    // 1. The function should return a successful Result containing the decoded Uri.
     @Test
-    fun `Given a valid Uri, When decode is called, Then success result with decoded Uri is returned`() {
+    fun `Given the provider returns no row, When getFileName is called, Then failure result is returned`() {
         // Given
-        val uri = Uri.parse(mockedUri)
+        whenever(context.contentResolver).thenReturn(contentResolver)
+        whenever(contentResolver.query(fileUri, null, null, null, null)).thenReturn(cursor)
+        whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
+        whenever(cursor.moveToFirst()).thenReturn(false)
+        whenever(cursor.getString(0)).thenThrow(mockedExceptionWithMessage)
 
         // When
-        val result = uri.decode()
+        val fileNameResult = fileUri.getFileName(context)
 
         // Then
-        assertTrue(result.isSuccess)
-        assertEquals(mockedUri, result.getOrThrow().toString())
+        val exception = fileNameResult.exceptionOrNull()
+        assertTrue(exception is EudiRQESUiError)
+        assertNull(exception?.cause)
+        verify(cursor).close()
     }
 
-    // Case 2
-    // 1. The Uri.decode static call throws an exception with a localized message.
-    // Expected Result:
-    // 1. The function should return a failure Result with EudiRQESUiError containing the exception's message.
     @Test
-    fun `Given Uri decode throws with message, When decode is called, Then failure with that message is returned`() {
-        mockStatic(Uri::class.java).use { mocked ->
+    fun `Given the provider has no name column, When getFileName is called, Then failure result is returned`() {
+        // Given
+        whenever(context.contentResolver).thenReturn(contentResolver)
+        whenever(contentResolver.query(fileUri, null, null, null, null)).thenReturn(cursor)
+        whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(-1)
+        whenever(cursor.moveToFirst()).thenReturn(true)
+        whenever(cursor.getString(-1)).thenThrow(mockedExceptionWithMessage)
+
+        // When
+        val fileNameResult = fileUri.getFileName(context)
+
+        // Then
+        val exception = fileNameResult.exceptionOrNull()
+        assertTrue(exception is EudiRQESUiError)
+        assertNull(exception?.cause)
+        verify(cursor).close()
+    }
+
+    @Test
+    fun `Given the provider refuses the request, When getFileName is called, Then failure result keeps the cause`() {
+        // Given
+        val refusal = SecurityException("Permission denied")
+        whenever(context.contentResolver).thenReturn(contentResolver)
+        whenever(contentResolver.query(fileUri, null, null, null, null)).thenThrow(refusal)
+
+        // When
+        val fileNameResult = fileUri.getFileName(context)
+
+        // Then
+        val exception = fileNameResult.exceptionOrNull()
+        assertTrue(exception is EudiRQESUiError)
+        assertEquals(refusal, exception?.cause)
+    }
+
+    @Test
+    fun `Given a name with a path, When getFileName is called, Then only its last part is returned`() {
+        listOf("../../databases/$mockedDocumentName", "/data/$mockedDocumentName").forEach { name ->
             // Given
-            mocked.`when`<String> { Uri.decode(fileUri.toString()) }
-                .thenThrow(mockedExceptionWithMessage)
+            mockName(name)
 
             // When
-            val result = fileUri.decode()
+            val fileNameResult = fileUri.getFileName(context)
 
             // Then
-            assertTrue(result.isFailure)
-            val exception = result.exceptionOrNull()
-            assertTrue(exception is EudiRQESUiError)
-            assertEquals(mockedExceptionWithMessage.message, (exception as EudiRQESUiError).message)
-            assertEquals("Uri Decoder", exception.title)
+            assertEquals(mockedDocumentName, fileNameResult.getOrThrow())
         }
     }
 
-    // Case 3
-    // 1. The Uri.decode static call throws an exception with no localized message.
-    // Expected Result:
-    // 1. The function should return a failure Result with EudiRQESUiError containing the fallback message.
     @Test
-    fun `Given Uri decode throws without message, When decode is called, Then failure with fallback message is returned`() {
-        mockStatic(Uri::class.java).use { mocked ->
+    fun `Given a name that is only a path, When getFileName is called, Then failure result is returned`() {
+        listOf(".", "..", "documents/..", "/").forEach { name ->
             // Given
-            mocked.`when`<String> { Uri.decode(fileUri.toString()) }
-                .thenThrow(mockedExceptionWithNoMessage)
+            mockName(name)
 
             // When
-            val result = fileUri.decode()
+            val fileNameResult = fileUri.getFileName(context)
 
             // Then
-            assertTrue(result.isFailure)
-            val exception = result.exceptionOrNull()
-            assertTrue(exception is EudiRQESUiError)
-            assertEquals("Unable to decode uri", (exception as EudiRQESUiError).message)
+            assertTrue(name, fileNameResult.exceptionOrNull() is EudiRQESUiError)
         }
+    }
+    //endregion
+
+    //region helper functions
+    private fun mockName(name: String) {
+        whenever(context.contentResolver).thenReturn(contentResolver)
+        whenever(contentResolver.query(fileUri, null, null, null, null)).thenReturn(cursor)
+        whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
+        whenever(cursor.moveToFirst()).thenReturn(true)
+        whenever(cursor.getString(0)).thenReturn(name)
     }
     //endregion
 }

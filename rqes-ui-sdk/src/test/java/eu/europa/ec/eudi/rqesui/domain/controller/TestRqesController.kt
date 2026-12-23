@@ -21,12 +21,16 @@ import androidx.core.content.FileProvider
 import eu.europa.ec.eudi.documentretrieval.DispatchOutcome
 import eu.europa.ec.eudi.rqes.AuthorizationCode
 import eu.europa.ec.eudi.rqes.AuthorizationError
+import eu.europa.ec.eudi.rqes.CSCClientConfig
+import eu.europa.ec.eudi.rqes.ConformanceLevel
 import eu.europa.ec.eudi.rqes.CredentialInfo
 import eu.europa.ec.eudi.rqes.HashAlgorithmOID
 import eu.europa.ec.eudi.rqes.HttpsUrl
 import eu.europa.ec.eudi.rqes.core.RQESService
+import eu.europa.ec.eudi.rqes.core.RQESServiceImpl
 import eu.europa.ec.eudi.rqes.core.RqesSigningLogger
 import eu.europa.ec.eudi.rqes.core.SignedDocuments
+import eu.europa.ec.eudi.rqes.core.UnsignedDocuments
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
@@ -69,12 +73,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
@@ -92,6 +98,9 @@ import java.net.URI
 class TestRqesController {
     @get:Rule
     val coroutineRule = CoroutineTestRule()
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
     @Mock
     private lateinit var eudiRQESUi: EudiRQESUi
@@ -166,6 +175,8 @@ class TestRqesController {
             .thenReturn(mockedGenericErrorTitle)
         whenever(resourceProvider.getSignedDocumentsCache())
             .thenReturn(RuntimeEnvironment.getApplication().cacheDir)
+        whenever(resourceProvider.getDocumentsCache())
+            .thenReturn(temporaryFolder.root)
     }
 
     @After
@@ -368,6 +379,29 @@ class TestRqesController {
         assertTrue(result is EudiRqesSetSelectedQtspPartialState.Success)
         assertNotNull((result as EudiRqesSetSelectedQtspPartialState.Success).service)
         verifyNoInteractions(signingLogger)
+    }
+
+    // The QTSP is selected with each conformance level.
+    // Expected: the revocation information is asked for only by the levels that contain it.
+    @Test
+    fun `Given a conformance level, When setSelectedQtsp is called, Then only LT and LTA ask for revocation information`() {
+        // Given
+        whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
+        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
+        mapOf(
+            ConformanceLevel.ADES_B_B to false,
+            ConformanceLevel.ADES_B_T to false,
+            ConformanceLevel.ADES_B_LT to true,
+            ConformanceLevel.ADES_B_LTA to true,
+        ).forEach { (level, expected) ->
+            // When
+            val result = rqesController.setSelectedQtsp(newQtspData(conformanceLevel = level))
+
+            // Then
+            val service = (result as EudiRqesSetSelectedQtspPartialState.Success).service
+            assertEquals(level.name, expected, service.clientConfig().includeRevocationInfo)
+            assertEquals(mockedTsaUrl, service.clientConfig().tsaurl)
+        }
     }
     //endregion
 
@@ -1349,6 +1383,8 @@ class TestRqesController {
     // 3. Mock authorizedService.getCredentialAuthorizationUrl() to return a valid HttpsUrl.
     // Expected Result:
     // 1. The function returns Success with the parsed authorization Uri.
+    // 2. The document is signed with the conformance level of the selected QTSP.
+    // 3. The document is copied to the folder of the session.
     /**
      * A real file is created on disk and its file:// URI is used so the contentResolver can
      * open it.
@@ -1368,6 +1404,7 @@ class TestRqesController {
             )
             whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
             whenever(sessionData.file).thenReturn(realDocumentData)
+            whenever(sessionData.qtsp).thenReturn(newQtspData(ConformanceLevel.ADES_B_T))
 
             val certificateData =
                 CertificateData(name = mockedCertificateName, certificate = credentialInfo)
@@ -1387,6 +1424,17 @@ class TestRqesController {
             assertEquals(
                 httpsUrl.value.toString().toUriOrEmpty(),
                 (result as EudiRqesGetCredentialAuthorizationUrlPartialState.Success).authorizationUrl
+            )
+            val documents = argumentCaptor<UnsignedDocuments>()
+            verify(rqesServiceAuthorized)
+                .getCredentialAuthorizationUrl(any(), documents.capture(), anyOrNull())
+            assertEquals(
+                listOf(ConformanceLevel.ADES_B_T),
+                documents.firstValue.map { it.signingConfig.conformanceLevel }
+            )
+            assertEquals(
+                listOf(mockedDocumentName),
+                temporaryFolder.root.list().orEmpty().toList()
             )
         }
 
@@ -1408,6 +1456,7 @@ class TestRqesController {
             )
             whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
             whenever(sessionData.file).thenReturn(realDocumentData)
+            whenever(sessionData.qtsp).thenReturn(newQtspData(ConformanceLevel.ADES_B_T))
 
             val certificateData =
                 CertificateData(name = mockedCertificateName, certificate = credentialInfo)
@@ -1428,6 +1477,17 @@ class TestRqesController {
                 (result as EudiRqesGetCredentialAuthorizationUrlPartialState.Failure).error.message
             )
         }
+    //endregion
+
+    //region setSignedDocumentShared
+    @Test
+    fun `Given a session, When setSignedDocumentShared is called, Then the session keeps the signed document`() {
+        // When
+        rqesController.setSignedDocumentShared()
+
+        // Then
+        verify(eudiRQESUi).setSignedDocumentShared()
+    }
     //endregion
 
     //region saveSignedDocuments
@@ -1840,6 +1900,23 @@ class TestRqesController {
                 .thenReturn(RQESService.SigningAlgorithm.FirstSupportedByCredential)
         }
     }
+
+    private fun newQtspData(conformanceLevel: ConformanceLevel) = QtspData(
+        name = mockedQtspName,
+        endpoint = mockedQtspEndpoint.toUriOrEmpty(),
+        tsaUrl = mockedTsaUrl,
+        clientId = mockedClientId,
+        clientSecret = mockedClientSecret,
+        authFlowRedirectionURI = URI.create(mockedUri),
+        hashAlgorithm = HashAlgorithmOID.SHA_256,
+        conformanceLevel = conformanceLevel,
+    )
+
+    private fun RQESService.clientConfig(): CSCClientConfig =
+        RQESServiceImpl::class.java
+            .getDeclaredField("config")
+            .apply { isAccessible = true }
+            .get(this) as CSCClientConfig
 
     private suspend fun mockAuthorizeCredentialResultSuccess() {
         whenever(rqesServiceAuthorized.authorizeCredential(AuthorizationCode(code = mockedAuthorizationCode), mockedAuthorizationState))

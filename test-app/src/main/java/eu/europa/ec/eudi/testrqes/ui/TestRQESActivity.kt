@@ -20,6 +20,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -52,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.extension.toUriOrEmpty
 import eu.europa.ec.eudi.rqesui.domain.util.safeLet
 import eu.europa.ec.eudi.rqesui.infrastructure.DocumentUri
@@ -64,9 +66,11 @@ class TestRQESActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            checkIntent(intent)
+        }
         setContent {
             EudiRQESUiTheme {
-                checkIntent(intent)
                 Scaffold(
                     modifier = Modifier.fillMaxSize()
                 ) { innerPadding ->
@@ -86,11 +90,15 @@ class TestRQESActivity : ComponentActivity() {
             intent.data?.getQueryParameter("code"),
             intent.data?.getQueryParameter("state")
         ) { code, state ->
-            EudiRQESUi.resume(
-                context = this,
-                authorizationCode = code,
-                authorizationState = state,
-            )
+            try {
+                EudiRQESUi.resume(
+                    context = this,
+                    authorizationCode = code,
+                    authorizationState = state,
+                )
+            } catch (_: EudiRQESUiError) {
+                Toast.makeText(this, "Please start the signing again", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
@@ -214,15 +222,19 @@ private fun startSdk(
     documentUri: Uri? = null,
     remoteUri: String? = null
 ) {
-    if (documentUri != null) {
-        EudiRQESUi.initiate(
-            context = context,
-            documentUri = DocumentUri(documentUri),
-        )
-    } else if (remoteUri != null) {
-        EudiRQESUi.initiate(
-            context = context,
-            remoteUri = RemoteUri(remoteUri.toUriOrEmpty()),
-        )
+    try {
+        if (documentUri != null) {
+            EudiRQESUi.initiate(
+                context = context,
+                documentUri = DocumentUri(documentUri),
+            )
+        } else if (remoteUri != null) {
+            EudiRQESUi.initiate(
+                context = context,
+                remoteUri = RemoteUri(remoteUri.toUriOrEmpty()),
+            )
+        }
+    } catch (e: EudiRQESUiError) {
+        Toast.makeText(context, e.message, Toast.LENGTH_LONG).show()
     }
 }

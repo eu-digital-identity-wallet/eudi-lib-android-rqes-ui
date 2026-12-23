@@ -26,18 +26,22 @@ import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.di.base.eudiRqesUiModules
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
-import eu.europa.ec.eudi.rqesui.domain.extension.decode
 import eu.europa.ec.eudi.rqesui.domain.extension.getFileName
+import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
 import eu.europa.ec.eudi.rqesui.domain.util.Constants.SDK_STATE
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
 import eu.europa.ec.eudi.rqesui.presentation.ui.container.EudiRQESContainer
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.parcelize.Parcelize
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.KoinApplication
 import org.koin.core.context.GlobalContext.startKoin
+import java.io.File
 
 @JvmInline
 value class RemoteUri(val uri: Uri)
@@ -54,12 +58,22 @@ object EudiRQESUi {
         "SDK is not initialized. Ensure EudiRQESUi.setup() and EudiRQESUi.initiate() have been called first."
 
     private var _eudiRQESUiConfig: EudiRQESUiConfig? = null
+
+    @Volatile
     private var sessionData: SessionData? = null
 
     private var state: State = State.None
     private var rqesService: RQESService? = null
     private var authorizedService: RQESService.Authorized? = null
     private var remoteResolutionOutcome: ResolutionOutcome? = null
+    private var cacheDir: File? = null
+
+    private val _resetFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * Emits when the host ends the session with [reset], so that the SDK closes its screen.
+     */
+    internal val resetFlow: SharedFlow<Unit> = _resetFlow.asSharedFlow()
 
     fun setup(
         application: Application,
@@ -67,18 +81,22 @@ object EudiRQESUi {
         koinApplication: KoinApplication? = null
     ) {
         _eudiRQESUiConfig = config
+        cacheDir = application.cacheDir
+        if (!isSessionOpen() && isMainProcess(application)) {
+            FileHelper.deleteLeftoverFiles(application.cacheDir)
+        }
         setupKoin(application, koinApplication)
     }
 
     /**
      * Starts the SDK with the provided remote [RemoteUri].
      *
-     * This function initializes the SDK with the given remote [RemoteUri].
-     * If the remote [RemoteUri] is invalid throws [EudiRQESUiError].
+     * This function initializes the SDK with the given remote [RemoteUri]. Pass the link exactly
+     * as it was received: the SDK shows its error screen if it cannot retrieve the document.
      *
-     * @param context The application [Context].
+     * @param context The Activity [Context] used to launch the SDK.
      * @param remoteUri The remote url [RemoteUri] for document retrieval.
-     * @throws EudiRQESUiError If the remote [RemoteUri] is invalid.
+     * @throws EudiRQESUiError If a non-Activity context is provided. The current session is kept.
      */
     @Throws(EudiRQESUiError::class)
     fun initiate(
@@ -87,7 +105,7 @@ object EudiRQESUi {
     ) {
         initializeSDK(
             context = context,
-            remoteUri = remoteUri.uri.decode().getOrThrow()
+            remoteUri = remoteUri.uri
         )
     }
 
@@ -97,9 +115,10 @@ object EudiRQESUi {
      * This function initializes the SDK with the given document [DocumentUri].
      * If the filename cannot be determined throws [EudiRQESUiError].
      *
-     * @param context The application [Context].
+     * @param context The Activity [Context] used to launch the SDK.
      * @param documentUri The [DocumentUri] of the document to be loaded.
-     * @throws EudiRQESUiError If the filename cannot be extracted from the [DocumentUri].
+     * @throws EudiRQESUiError If a non-Activity context is provided or the filename cannot be
+     * extracted from the [DocumentUri]. The current session is kept.
      */
     @Throws(EudiRQESUiError::class)
     fun initiate(
@@ -147,13 +166,49 @@ object EudiRQESUi {
             title = SDK_NOT_INITIALIZED_TITLE,
             message = SDK_NOT_INITIALIZED_MESSAGE
         )
+        val activity = requireActivity(context)
         val updatedSession = currentSession.copy(
             authorizationCode = authorizationCode,
             authorizationState = authorizationState
         )
         sessionData = updatedSession
         setState(calculateNextState(updatedSession))
-        launchSDK(context)
+        launchSDK(activity)
+    }
+
+    /**
+     * Ends the signing session, for example when the user logs out of the host app.
+     *
+     * The SDK closes its screen and forgets the document, the authorization with the QTSP and the
+     * signed document. A redirect that arrives later is refused: [resume] throws an
+     * [EudiRQESUiError] until one of the `initiate()` methods starts a new session.
+     *
+     * The SDK does the same by itself when the user finishes or cancels the signing. It then keeps
+     * a signed document that the user has shared, because the app that receives it may read it
+     * later. [setup] or the next session deletes it once it is a day old. This function deletes
+     * that document too.
+     */
+    fun reset() {
+        clearSession()
+        deleteSessionFiles()
+        _resetFlow.tryEmit(Unit)
+    }
+
+    /**
+     * Ends the session because the user finished or cancelled the signing.
+     */
+    internal fun endSession() {
+        val currentSession = sessionData ?: return
+        clearSession()
+        deleteSessionFiles(shouldKeepSignedDocuments = currentSession.isSignedDocumentShared)
+    }
+
+    private fun clearSession() {
+        sessionData = null
+        rqesService = null
+        authorizedService = null
+        remoteResolutionOutcome = null
+        setState(State.None)
     }
 
     /**
@@ -181,16 +236,35 @@ object EudiRQESUi {
         return rqesService
     }
 
+    /**
+     * Keeps the authorization with the QTSP, unless the session has ended in the meantime.
+     */
     internal fun setAuthorizedService(authorizedService: RQESService.Authorized) {
-        this.authorizedService = authorizedService
+        if (isSessionOpen()) {
+            this.authorizedService = authorizedService
+        }
     }
 
     internal fun getAuthorizedService(): RQESService.Authorized? {
         return authorizedService
     }
 
-    internal fun setRemoteResolutionOutcome(resolutionOutcome: ResolutionOutcome) {
-        this.remoteResolutionOutcome = resolutionOutcome
+    /**
+     * Keeps the document that was retrieved, unless its session has ended in the meantime.
+     *
+     * @param session The session that the document was retrieved for.
+     * @param document The document to sign.
+     * @param resolutionOutcome The outcome of the retrieval, which receives the signed document.
+     */
+    internal fun setRetrievedDocument(
+        session: SessionData,
+        document: DocumentData,
+        resolutionOutcome: ResolutionOutcome
+    ) {
+        if (sessionData == session) {
+            this.sessionData = session.copy(file = document)
+            this.remoteResolutionOutcome = resolutionOutcome
+        }
     }
 
     internal fun getRemoteResolutionOutcome(): ResolutionOutcome? {
@@ -200,6 +274,15 @@ object EudiRQESUi {
     internal fun setSessionData(sessionData: SessionData) {
         this.sessionData = sessionData
     }
+
+    /**
+     * Keeps the signed document when the session ends.
+     */
+    internal fun setSignedDocumentShared() {
+        sessionData = sessionData?.copy(isSignedDocumentShared = true)
+    }
+
+    internal fun isSessionOpen(): Boolean = sessionData != null
 
     internal fun getSessionData(): SessionData {
         return sessionData ?: throw EudiRQESUiError(
@@ -216,10 +299,11 @@ object EudiRQESUi {
      * It also resets the RQES service and authorized service instances and sets the initial state of the SDK.
      * Finally, it triggers the launch of the SDK's core functionality.
      *
-     * @param context The application context.
+     * @param context The context used to launch the SDK. Must be an Activity.
      * @param documentUri Optional URI of the document to be processed.  If provided, the document's filename is extracted.
      * @param remoteUri Optional URI representing a remote location for the document or related data.
-     * @throws EudiRQESUiError If an error occurs while extracting the document filename from the provided URI.
+     * @throws EudiRQESUiError If the provided context is not an Activity, or if an error occurs
+     * while extracting the document filename from the provided URI. Nothing is changed then.
      */
     @Throws(EudiRQESUiError::class)
     private fun initializeSDK(
@@ -227,12 +311,17 @@ object EudiRQESUi {
         documentUri: Uri? = null,
         remoteUri: Uri? = null
     ) {
+        val activity = requireActivity(context)
         val documentData = documentUri?.let {
             DocumentData(
                 documentName = it.getFileName(context).getOrThrow(),
                 uri = it
             )
         }
+
+        clearSession()
+        cacheDir = activity.cacheDir
+        FileHelper.deleteLeftoverFiles(activity.cacheDir)
 
         sessionData = SessionData(
             file = documentData,
@@ -242,17 +331,13 @@ object EudiRQESUi {
             authorizationState = null,
         )
 
-        rqesService = null
-        authorizedService = null
-        remoteResolutionOutcome = null
-
         setState(
             State.Initial(
                 file = documentUri,
             )
         )
 
-        launchSDK(context)
+        launchSDK(activity)
     }
 
     /**
@@ -261,24 +346,22 @@ object EudiRQESUi {
      * This function starts the EudiRQESContainer activity, which hosts the SDK's UI.
      * It passes the current state of the SDK to the activity using an intent extra.
      *
-     * @param context The context used to launch the activity. Must be an Activity.
-     *
-     * @throws EudiRQESUiError If the provided context is not an Activity.
+     * @param activity The [Activity] used to launch the SDK.
      */
-    @Throws(EudiRQESUiError::class)
-    private fun launchSDK(context: Context) {
-        if (context as? Activity != null) {
-            val intent = Intent(context, EudiRQESContainer::class.java).apply {
-                putExtra(SDK_STATE, getState())
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } else {
-            throw EudiRQESUiError(
-                title = "Context Error",
-                message = "Context passed is not an Activity."
-            )
+    private fun launchSDK(activity: Activity) {
+        val intent = Intent(activity, EudiRQESContainer::class.java).apply {
+            putExtra(SDK_STATE, getState())
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        activity.startActivity(intent)
+    }
+
+    @Throws(EudiRQESUiError::class)
+    private fun requireActivity(context: Context): Activity {
+        return context as? Activity ?: throw EudiRQESUiError(
+            title = "Context Error",
+            message = "Context passed is not an Activity."
+        )
     }
 
     /**
@@ -325,6 +408,22 @@ object EudiRQESUi {
         }
     }
 
+    private fun deleteSessionFiles(shouldKeepSignedDocuments: Boolean = false) {
+        cacheDir?.let { safeCacheDir ->
+            FileHelper.deleteSessionFiles(
+                cacheDir = safeCacheDir,
+                shouldKeepSignedDocuments = shouldKeepSignedDocuments
+            )
+        }
+    }
+
+    /**
+     * Whether this is the process with the screens of the host app. The other processes of the host
+     * run [setup] too, and must not delete the files of a session that is open here.
+     */
+    private fun isMainProcess(application: Application): Boolean =
+        Application.getProcessName() == application.applicationInfo.processName
+
     private fun setState(state: State) {
         this.state = state
     }
@@ -359,5 +458,6 @@ object EudiRQESUi {
         val qtsp: QtspData?,
         val authorizationCode: String?,
         val authorizationState: String?,
+        val isSignedDocumentShared: Boolean = false,
     )
 }

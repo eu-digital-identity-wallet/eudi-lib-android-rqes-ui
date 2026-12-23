@@ -17,6 +17,7 @@
 package eu.europa.ec.eudi.rqesui.infrastructure.config.data
 
 import android.os.Parcel
+import eu.europa.ec.eudi.rqes.ConformanceLevel
 import eu.europa.ec.eudi.rqes.HashAlgorithmOID
 import eu.europa.ec.eudi.rqes.SigningAlgorithmOID
 import eu.europa.ec.eudi.rqes.core.RQESService
@@ -28,6 +29,7 @@ import eu.europa.ec.eudi.rqesui.util.mockedQtspName
 import eu.europa.ec.eudi.rqesui.util.mockedTsaUrl
 import eu.europa.ec.eudi.rqesui.util.mockedUri
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,15 +42,18 @@ class TestQtspData {
 
     private fun qtspData(
         signingAlgorithm: RQESService.SigningAlgorithm = RQESService.SigningAlgorithm.FirstSupportedByCredential,
+        conformanceLevel: ConformanceLevel = ConformanceLevel.ADES_B_B,
+        tsaUrl: String? = mockedTsaUrl,
     ) = QtspData(
         name = mockedQtspName,
         endpoint = mockedQtspEndpoint.toUriOrEmpty(),
-        tsaUrl = mockedTsaUrl,
+        tsaUrl = tsaUrl,
         clientId = mockedClientId,
         clientSecret = mockedClientSecret,
         authFlowRedirectionURI = URI.create(mockedUri),
         hashAlgorithm = HashAlgorithmOID.SHA_256,
         signingAlgorithm = signingAlgorithm,
+        conformanceLevel = conformanceLevel,
     )
 
     private fun QtspData.parcelRoundTrip(): QtspData {
@@ -120,6 +125,78 @@ class TestQtspData {
             SigningAlgorithmOID.ECDSA_SHA256.value,
             (restored.signingAlgorithm as RQESService.SigningAlgorithm.Specific).oid.value
         )
+    }
+
+    //endregion
+
+    //region conformanceLevel
+
+    // Case 1:
+    // QtspData is created without a conformance level and without a timestamp service.
+    // Expected: the default is a signature without a timestamp.
+    @Test
+    fun `Given no conformance level, When QtspData is created, Then ADES_B_B is the default`() {
+        // When
+        val qtspData = QtspData(
+            name = mockedQtspName,
+            endpoint = mockedQtspEndpoint.toUriOrEmpty(),
+            tsaUrl = null,
+            clientId = mockedClientId,
+            clientSecret = mockedClientSecret,
+            authFlowRedirectionURI = URI.create(mockedUri),
+            hashAlgorithm = HashAlgorithmOID.SHA_256,
+        )
+
+        // Then
+        assertEquals(ConformanceLevel.ADES_B_B, qtspData.conformanceLevel)
+    }
+
+    // Case 2:
+    // QtspData has a level with a timestamp, but no timestamp service.
+    // Expected: it is refused, so the mistake is found before the user signs.
+    @Test
+    fun `Given no tsaUrl, When QtspData is created with a level that needs a timestamp, Then it is refused`() {
+        listOf(
+            ConformanceLevel.ADES_B_T,
+            ConformanceLevel.ADES_B_LT,
+            ConformanceLevel.ADES_B_LTA,
+        ).forEach { level ->
+            listOf(null, "", " ").forEach { tsaUrl ->
+                // Then
+                assertThrows(IllegalArgumentException::class.java) {
+                    qtspData(conformanceLevel = level, tsaUrl = tsaUrl)
+                }
+            }
+        }
+    }
+
+    // Case 3:
+    // QtspData has a level that the signing library knows but cannot create.
+    // Expected: it is refused.
+    @Test
+    fun `Given a level that cannot be created, When QtspData is created, Then it is refused`() {
+        // Then
+        assertThrows(IllegalArgumentException::class.java) {
+            qtspData(conformanceLevel = ConformanceLevel.ADES_T, tsaUrl = mockedTsaUrl)
+        }
+    }
+
+    // Case 4:
+    // QtspData holding a conformance level is written to and read back from a Parcel.
+    // Expected: the object is restored unchanged.
+    @Test
+    fun `Given a conformance level, When QtspData is parcelled, Then it round-trips unchanged`() {
+        // Given
+        val original = qtspData(
+            conformanceLevel = ConformanceLevel.ADES_B_LTA,
+            tsaUrl = mockedTsaUrl
+        )
+
+        // When
+        val restored = original.parcelRoundTrip()
+
+        // Then
+        assertEquals(original, restored)
     }
 
     //endregion

@@ -50,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -420,6 +421,17 @@ class TestSuccessInteractor {
                 (result as SuccessInteractorSignAndSaveDocumentPartialState.Failure).error.message
             )
         }
+    //endregion
+
+    //region setSignedDocumentShared
+    @Test
+    fun `Given a session, When setSignedDocumentShared is called, Then the controller keeps the signed document`() {
+        // When
+        interactor.setSignedDocumentShared()
+
+        // Then
+        verify(eudiRqesController).setSignedDocumentShared()
+    }
     //endregion
 
     //region helper functions

@@ -19,11 +19,14 @@ the [EUDI Wallet Reference Implementation project description](https://github.co
   * [1. Configuration](#1-configuration)
     * [QtspData fields](#qtspdata-fields)
     * [Signing algorithm](#signing-algorithm)
+    * [Signature level](#signature-level)
+    * [Document retrieval trust](#document-retrieval-trust)
     * [Optional signing logs](#optional-signing-logs)
   * [2. Setup](#2-setup)
   * [3. Deep link registration](#3-deep-link-registration)
   * [4. Host Activity setup](#4-host-activity-setup)
   * [5. Initialization](#5-initialization)
+  * [6. Ending a session](#6-ending-a-session)
 * [Theming and rebranding](#theming-and-rebranding)
   * [Colors and typography](#colors-and-typography)
   * [Header logo](#header-logo)
@@ -72,9 +75,14 @@ sequenceDiagram
     App->>SDK: setup(application, config)
     App->>SDK: initiate(documentUri | remoteUri)
     SDK-->>App: launches signing UI
-    SDK->>Browser: opens OAuth authorization URL
+    SDK->>Browser: opens the service authorization URL
     Browser->>QTSP: user authenticates
-    QTSP-->>App: deep link with authorization code and state (via browser redirect)
+    QTSP-->>App: deep link with code and state (via browser redirect)
+    App->>SDK: resume(authorizationCode, authorizationState)
+    SDK-->>App: user selects the signing certificate
+    SDK->>Browser: opens the credential authorization URL
+    Browser->>QTSP: user approves the signature
+    QTSP-->>App: deep link with a new code and state
     App->>SDK: resume(authorizationCode, authorizationState)
     SDK->>QTSP: sign document
     QTSP-->>SDK: signed document
@@ -84,9 +92,6 @@ sequenceDiagram
 ## Requirements
 
 - Android 10 (API level 29) or higher
-- Your app compiles against Android SDK Platform 37.1 (`compileSdk = 37` and
-  `compileSdkMinor = 1`) with Android Gradle Plugin 9.1 or later: the Jetpack Compose
-  libraries the SDK brings require them.
 - Java 17 bytecode (the SDK is compiled with `JvmTarget.JVM_17`). The RQES Core library
   it depends on is built for Java 21: JVM unit tests that load its classes need a Java 21
   runtime, and a host app written in Java must be built with JDK 21.
@@ -136,9 +141,9 @@ class RQESConfigImpl(val context: Context) : EudiRQESUiConfig {
                 name = "Wallet-Centric",
                 // QTSP CSC v2 endpoint.
                 endpoint = "https://walletcentric.signer.eudiw.dev/csc/v2".toUriOrEmpty(),
-                // Optional Timestamp Authority URL.
+                // Timestamp Authority URL. Used only by a conformanceLevel with a timestamp.
                 tsaUrl = "https://timestamp.sectigo.com/qualified",
-                // OAuth2 client credentials issued by the QTSP.
+                // OAuth2 client credentials issued by the QTSP. These are public demo values.
                 clientId = "wallet-client-tester",
                 clientSecret = "somesecrettester2",
                 // Deep link the QTSP redirects to after authorization.
@@ -149,6 +154,8 @@ class RQESConfigImpl(val context: Context) : EudiRQESUiConfig {
                 // Optional — algorithm used to sign the document hash.
                 // Defaults to FirstSupportedByCredential (see below).
                 signingAlgorithm = RQESService.SigningAlgorithm.FirstSupportedByCredential,
+                // Optional — level of the signature. Defaults to ADES_B_B, without a timestamp.
+                conformanceLevel = ConformanceLevel.ADES_B_T,
             )
         )
 
@@ -178,12 +185,17 @@ You can supply multiple `QtspData` entries; the user selects one in the options 
 |--------------------------|----------|-----------------------------|----------------------------------------------------------------------------------|
 | `name`                   | Yes      | —                           | Human-readable name shown in the QTSP picker.                                    |
 | `endpoint`               | Yes      | —                           | QTSP CSC v2 endpoint.                                                            |
-| `tsaUrl`                 | Yes      | — (nullable)                | Timestamp Authority URL, or `null` to skip timestamping.                         |
+| `tsaUrl`                 | Yes      | — (nullable)                | Timestamp Authority URL. Used only by a `conformanceLevel` with a timestamp, and required for one. |
 | `clientId`               | Yes      | —                           | OAuth2 client id issued by the QTSP.                                             |
 | `clientSecret`           | Yes      | —                           | OAuth2 client secret issued by the QTSP.                                         |
 | `authFlowRedirectionURI` | Yes      | —                           | Deep link the QTSP redirects to after authorization (see [section 3](#3-deep-link-registration)). |
 | `hashAlgorithm`          | Yes      | —                           | Algorithm used to hash the document before signing.                              |
 | `signingAlgorithm`       | No       | `FirstSupportedByCredential` | Algorithm used to sign the document hash (see below).                           |
+| `conformanceLevel`       | No       | `ADES_B_B`                  | Level of the signature (see [Signature level](#signature-level)).                |
+
+> **The client secret is not a secret.** Anyone can read a value that is shipped inside an app.
+> Do not put a confidential `clientSecret` here: agree with the QTSP on a client whose secret may
+> be public.
 
 #### Signing algorithm
 
@@ -212,12 +224,40 @@ construct one from a raw OID string.
 Because the setting lives on `QtspData`, it is configured per QTSP — different providers
 in your `qtsps` list can use different algorithms.
 
+#### Signature level
+
+`conformanceLevel` sets how long the signature can be validated. It takes a
+`ConformanceLevel` and is configured per QTSP:
+
+| Level        | The signature contains                                          | Needs `tsaUrl` |
+|--------------|-----------------------------------------------------------------|----------------|
+| `ADES_B_B`   | The signature and the signing certificate. This is the default. | No             |
+| `ADES_B_T`   | Also a timestamp.                                               | Yes            |
+| `ADES_B_LT`  | Also the revocation information of the certificates.            | Yes            |
+| `ADES_B_LTA` | Also an archive timestamp over all of it.                       | Yes            |
+
+A level that needs a `tsaUrl` and has none, or any other `ConformanceLevel`, is refused with
+an `IllegalArgumentException` when the `QtspData` is created.
+
+For the last two levels the SDK downloads the revocation information while it signs: the CRL of
+the signing certificates and the OCSP response of the timestamp certificate, from the addresses
+that the certificates name. If a CRL cannot be downloaded, the signing fails. If a certificate names
+no address, or the OCSP response cannot be downloaded, the document is signed without that
+information and the SDK does not report it, so validate a signed document before you rely on these
+levels.
+
+These addresses, and often the `tsaUrl`, start with `http://`. Android blocks such connections by
+default, so allow the hosts that your QTSP uses in the network security configuration of your app.
+
+#### Document retrieval trust
+
 `documentRetrievalConfig` is required even if you only use the local-file flow, although
 it only takes effect when resolving *remote* documents. Besides
 `DocumentRetrievalConfig.X509Certificates` (shown above — trusts certificates bundled as
-raw resources), you can pass `DocumentRetrievalConfig.X509CertificateImpl` with your own
-`X509CertificateTrust`, or `DocumentRetrievalConfig.NoValidation` to skip certificate
-validation (useful for local-only integrations or testing).
+raw resources, all of which must be readable), you can pass
+`DocumentRetrievalConfig.X509CertificateImpl` with your own `X509CertificateTrust`, or
+`DocumentRetrievalConfig.NoValidation` to skip certificate validation (useful for local-only
+integrations or testing).
 
 #### Optional signing logs
 
@@ -333,14 +373,21 @@ return from OAuth will not work:
   and one for the credential authorization, each with its own `state`: forward each
   callback as it arrives and do not keep a state from an earlier one.
 
+Any app or web page can open the callback link, and Android can close your app while the
+user is in the browser. `resume` then has no signing session and throws `EudiRQESUiError`,
+so catch it and tell the user to start the signing again.
+
 ```kotlin
+import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.util.safeLet
 
 class HostActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        checkIntent(intent)
+        if (savedInstanceState == null) {
+            checkIntent(intent)
+        }
         // ... your normal setContent { } here
     }
 
@@ -354,11 +401,15 @@ class HostActivity : ComponentActivity() {
             intent.data?.getQueryParameter("code"),
             intent.data?.getQueryParameter("state")
         ) { code, state ->
-            EudiRQESUi.resume(
-                context = this,
-                authorizationCode = code,
-                authorizationState = state,
-            )
+            try {
+                EudiRQESUi.resume(
+                    context = this,
+                    authorizationCode = code,
+                    authorizationState = state,
+                )
+            } catch (_: EudiRQESUiError) {
+                Toast.makeText(this, "Please start the signing again", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
@@ -390,8 +441,27 @@ EudiRQESUi.initiate(
 )
 ```
 
+Pass the link exactly as you received it, without decoding it.
+
 In both cases, the SDK opens its own Activity (`EudiRQESContainer`) and drives the
 flow until either the success screen completes or the user cancels.
+
+### 6. Ending a session
+
+The SDK ends the signing session when the user finishes or cancels. To end it from your app,
+for example when the user logs out, call:
+
+```kotlin
+EudiRQESUi.reset()
+```
+
+This closes the SDK's screen, forgets the authorization with the QTSP and deletes the SDK's copies
+of the documents. A session also stays open while the user is in the browser, or if your app closes
+the SDK's screen in another way, so call `reset()` if the signing must not continue.
+
+The SDK keeps its copies in the cache of your app and deletes them when the session ends. A signed
+document that the user has shared stays, because the app that receives it may read it later.
+`setup()` or the next session deletes it once it is a day old, and `reset()` deletes it at once.
 
 ## Theming and rebranding
 
@@ -503,11 +573,11 @@ token) where the value should be inserted — for example
 The SDK exposes errors via `EudiRQESUiError`, a subclass of `Exception`. Methods
 that can throw it are annotated with `@Throws(EudiRQESUiError::class)`:
 
-- `EudiRQESUi.initiate(...)` — thrown if the document URI's filename cannot be
-  extracted or if the remote URI is malformed.
-- `EudiRQESUi.resume(...)` — thrown if the SDK was not initiated first (no active
-  signing session — i.e. `initiate(...)` was never called), or if the supplied
-  `context` is not an Activity.
+- `EudiRQESUi.initiate(...)` — thrown if the supplied `context` is not an Activity, or if
+  the name of the local document cannot be read. A session that is already open is kept.
+- `EudiRQESUi.resume(...)` — thrown if there is no signing session (`initiate(...)` was
+  not called, the session has ended, or Android closed your app in the meantime), or if
+  the supplied `context` is not an Activity.
 
 Failures that happen *inside* the SDK's UI (network errors during OAuth,
 certificate listing, signing, etc.) are surfaced on the in-SDK error screen and

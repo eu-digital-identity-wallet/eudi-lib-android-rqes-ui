@@ -35,6 +35,12 @@ internal interface SuccessInteractor {
     fun getSelectedFileAndQtsp(): SuccessInteractorGetSelectedFileAndQtspPartialState
 
     suspend fun signAndSaveDocument(originalDocumentName: String): SuccessInteractorSignAndSaveDocumentPartialState
+
+    /**
+     * Keeps the signed document when the session ends, because the app that receives it may read it
+     * later.
+     */
+    fun setSignedDocumentShared()
 }
 
 internal class SuccessInteractorImpl(
@@ -151,6 +157,10 @@ internal class SuccessInteractorImpl(
                 )
             }
         }
+    }
+
+    override fun setSignedDocumentShared() {
+        eudiRqesController.setSignedDocumentShared()
     }
 }
 

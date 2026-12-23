@@ -16,14 +16,63 @@
 
 package eu.europa.ec.eudi.rqesui.presentation.ui.container
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
+import eu.europa.ec.eudi.rqesui.presentation.extension.finish
+import eu.europa.ec.eudi.rqesui.presentation.extension.openUrl
+import eu.europa.ec.eudi.rqesui.presentation.extension.pause
+import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
+import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationState
+import eu.europa.ec.eudi.rqesui.util.mockedUri
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE)
 class TestEudiRQESContainer {
 
+    private lateinit var activityController: ActivityController<EudiRQESContainer>
+
+    private val sessionData = EudiRQESUi.SessionData(
+        file = null,
+        remoteUrl = Uri.parse(mockedUri),
+        qtsp = null,
+        authorizationCode = null,
+        authorizationState = null,
+    )
+
+    @Before
+    fun setUp() {
+        EudiRQESUi.setSessionData(sessionData)
+        activityController = Robolectric.buildActivity(EudiRQESContainer::class.java).create()
+    }
+
+    @After
+    fun after() {
+        if (!activityController.get().isDestroyed) {
+            activityController.destroy()
+        }
+        EudiRQESUi.reset()
+    }
+
+    //region manifest
     @Test
     fun `Given the library manifest, When the EudiRQESContainer declaration is read, Then it is not exported`() {
         // Given
@@ -39,4 +88,101 @@ class TestEudiRQESContainer {
         // Then
         assertEquals("false", container.getAttribute("android:exported"))
     }
+    //endregion
+
+    //region onCreate
+    @Test
+    fun `Given no session, When the activity is created, Then it closes`() {
+        // Given
+        EudiRQESUi.reset()
+
+        // When
+        activityController = Robolectric.buildActivity(EudiRQESContainer::class.java).create()
+
+        // Then
+        assertTrue(activityController.get().isFinishing)
+    }
+    //endregion
+
+    //region finish and pause
+    @Test
+    fun `Given a session, When finish is called, Then the session is over`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.finish()
+
+        // Then
+        assertTrue(activityController.get().isFinishing)
+        assertFalse(EudiRQESUi.isSessionOpen())
+    }
+
+    @Test
+    fun `Given a session, When pause is called, Then the session is kept for resume`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.pause()
+
+        // Then
+        assertTrue(activityController.get().isFinishing)
+        assertEquals(sessionData, EudiRQESUi.getSessionData())
+
+        // When
+        EudiRQESUi.resume(
+            context = Robolectric.buildActivity(Activity::class.java).get(),
+            authorizationCode = mockedAuthorizationCode,
+            authorizationState = mockedAuthorizationState
+        )
+
+        // Then
+        assertEquals(mockedAuthorizationCode, EudiRQESUi.getSessionData().authorizationCode)
+    }
+    //endregion
+
+    //region openUrl
+    @Test
+    fun `Given a session, When openUrl is called, Then the browser opens`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.openUrl(Uri.parse(mockedUri))
+
+        // Then
+        val intent = shadowOf(activityController.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(mockedUri, intent.dataString)
+    }
+
+    @Test
+    fun `Given a session that was reset, When openUrl is called, Then the browser stays closed`() {
+        // Given
+        val context: Context = activityController.get()
+        EudiRQESUi.reset()
+
+        // When
+        context.openUrl(Uri.parse(mockedUri))
+
+        // Then
+        assertNull(shadowOf(activityController.get()).nextStartedActivity)
+    }
+    //endregion
+
+    //region reset
+    @Test
+    fun `Given a session, When the host calls reset, Then the activity finishes`() {
+        // Given
+        val activity = activityController.get()
+        assertFalse(activity.isFinishing)
+
+        // When
+        EudiRQESUi.reset()
+
+        // Then
+        assertTrue(activity.isFinishing)
+    }
+    //endregion
 }

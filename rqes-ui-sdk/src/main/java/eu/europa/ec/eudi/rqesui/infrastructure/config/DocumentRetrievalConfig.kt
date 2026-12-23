@@ -18,6 +18,7 @@ package eu.europa.ec.eudi.rqesui.infrastructure.config
 
 import android.content.Context
 import eu.europa.ec.eudi.documentretrieval.X509CertificateTrust
+import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.extension.getCertificate
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.X509CertificateTrust as X509CertificateTrustMethod
 
@@ -35,15 +36,25 @@ sealed interface DocumentRetrievalConfig {
         override val impl: X509CertificateTrust
     ) : DocumentRetrievalConfig
 
+    /**
+     * Trusts the certificates of the given raw resources.
+     *
+     * Every certificate must be readable: [impl] throws an [EudiRQESUiError] that names the first
+     * one that is not, and the document is then not retrieved.
+     *
+     * @property context The [Context] used to read the resources.
+     * @property certificates The raw resource IDs of the trusted certificates.
+     * @property shouldLog Whether a certificate that is not trusted is written to the log.
+     */
     data class X509Certificates(
         val context: Context,
         val certificates: List<Int>,
         val shouldLog: Boolean = false
     ) : DocumentRetrievalConfig {
-        override val impl: X509CertificateTrust
-            get() = X509CertificateTrustMethod(
-                trustedCertificates = certificates.mapNotNull {
-                    context.getCertificate(it).getOrNull()
+        override val impl: X509CertificateTrust by lazy {
+            X509CertificateTrustMethod(
+                trustedCertificates = certificates.map {
+                    context.getCertificate(it).getOrThrow()
                 },
                 logException = if (shouldLog) {
                     { th: Throwable -> th.printStackTrace() }
@@ -51,6 +62,7 @@ sealed interface DocumentRetrievalConfig {
                     null
                 }
             )
+        }
     }
 
     data object NoValidation : DocumentRetrievalConfig {
