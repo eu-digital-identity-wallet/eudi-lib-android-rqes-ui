@@ -58,6 +58,8 @@ object EudiRQESUi {
         "SDK is not initialized. Ensure EudiRQESUi.setup() and EudiRQESUi.initiate() have been called first."
 
     private var _eudiRQESUiConfig: EudiRQESUiConfig? = null
+
+    @Volatile
     private var sessionData: SessionData? = null
 
     private var state: State = State.None
@@ -248,10 +250,19 @@ object EudiRQESUi {
     }
 
     /**
-     * Keeps the outcome of the document retrieval, unless the session has ended in the meantime.
+     * Keeps the document that was retrieved, unless its session has ended in the meantime.
+     *
+     * @param session The session that the document was retrieved for.
+     * @param document The document to sign.
+     * @param resolutionOutcome The outcome of the retrieval, which receives the signed document.
      */
-    internal fun setRemoteResolutionOutcome(resolutionOutcome: ResolutionOutcome) {
-        if (isSessionOpen()) {
+    internal fun setRetrievedDocument(
+        session: SessionData,
+        document: DocumentData,
+        resolutionOutcome: ResolutionOutcome
+    ) {
+        if (sessionData == session) {
+            this.sessionData = session.copy(file = document)
             this.remoteResolutionOutcome = resolutionOutcome
         }
     }

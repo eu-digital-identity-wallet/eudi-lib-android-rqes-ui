@@ -135,11 +135,13 @@ internal class RqesControllerImpl(
         return withContext(dispatcher) {
             runCatching {
 
-                eudiRQESUi.getSessionData().file?.let {
+                val sessionData = eudiRQESUi.getSessionData()
+
+                sessionData.file?.let {
                     return@runCatching getSelectedFile()
                 }
 
-                eudiRQESUi.getSessionData().remoteUrl?.let {
+                sessionData.remoteUrl?.let {
 
                     val documentRetrievalConfig = eudiRQESUi
                         .getEudiRQESUiConfig()
@@ -192,11 +194,10 @@ internal class RqesControllerImpl(
                         )
                     }
 
-                    eudiRQESUi.setRemoteResolutionOutcome(
-                        resolutionOutcome
-                    )
-                    eudiRQESUi.setSessionData(
-                        eudiRQESUi.getSessionData().copy(file = document)
+                    eudiRQESUi.setRetrievedDocument(
+                        session = sessionData,
+                        document = document,
+                        resolutionOutcome = resolutionOutcome
                     )
 
                     return@runCatching EudiRqesGetSelectedFilePartialState.Success(

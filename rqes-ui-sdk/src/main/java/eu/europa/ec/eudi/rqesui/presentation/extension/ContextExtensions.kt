@@ -52,11 +52,14 @@ internal fun Context.pause() {
 }
 
 /**
- * Parses a string url and sends the Action View Intent.
+ * Parses a string url and sends the Action View Intent, unless the SDK is closing.
  *
  * @param uri the url to parse.
  */
 internal fun Context.openUrl(uri: Uri) {
+    if ((this as? EudiRQESContainer)?.isFinishing == true) {
+        return
+    }
     try {
         startActivity(Intent(Intent.ACTION_VIEW, uri))
     } catch (_: Exception) {

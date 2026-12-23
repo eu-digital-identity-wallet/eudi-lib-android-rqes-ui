@@ -36,6 +36,7 @@ import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationState
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedLocalFileUri
+import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runFlowTest
 import eu.europa.ec.eudi.rqesui.util.runTest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -107,6 +108,9 @@ class TestEudiRQESUi {
 
     private lateinit var closeable: AutoCloseable
 
+    private val retrievedDocument =
+        DocumentData(documentName = mockedDocumentName, uri = Uri.parse(mockedUri))
+
     @Before
     fun setUp() {
         closeable = MockitoAnnotations.openMocks(this)
@@ -169,7 +173,11 @@ class TestEudiRQESUi {
         openSession()
         EudiRQESUi.setRqesService(rqesService)
         EudiRQESUi.setAuthorizedService(authorizedService)
-        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+        EudiRQESUi.setRetrievedDocument(
+            session = EudiRQESUi.getSessionData(),
+            document = retrievedDocument,
+            resolutionOutcome = resolutionOutcome
+        )
     }
 
     private fun openSessionWithFiles(): List<File> {
@@ -729,14 +737,35 @@ class TestEudiRQESUi {
     fun `Given Case 5, When results arrive after reset, Then they are not kept`() {
         // Given
         openAuthorizedSession()
+        val session = EudiRQESUi.getSessionData()
         EudiRQESUi.reset()
 
         // When
         EudiRQESUi.setAuthorizedService(authorizedService)
-        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+        EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
 
         // Then
+        assertFalse(EudiRQESUi.isSessionOpen())
         assertNull(EudiRQESUi.getAuthorizedService())
+        assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+    }
+
+    // Case 6
+    // 1. A new session starts while the document of the earlier one is retrieved.
+    // Expected Result:
+    // 1. The new session keeps its own document.
+    @Test
+    fun `Given Case 6, When a document arrives after initiate, Then the new session does not get it`() {
+        // Given
+        EudiRQESUi.initiate(activity, RemoteUri(Uri.parse(mockedUri)))
+        val session = EudiRQESUi.getSessionData()
+        openSession()
+
+        // When
+        EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
+
+        // Then
+        assertEquals(mockedDocumentName, EudiRQESUi.getSessionData().file?.documentName)
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
     }
     //endregion
@@ -908,15 +937,20 @@ class TestEudiRQESUi {
     }
 
     @Test
-    fun `Given no outcome, When setRemoteResolutionOutcome is called, Then getRemoteResolutionOutcome returns the outcome`() {
+    fun `Given an open session, When setRetrievedDocument is called, Then the document and the outcome are kept`() {
         // Given
         openSession()
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
 
         // When
-        EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+        EudiRQESUi.setRetrievedDocument(
+            session = EudiRQESUi.getSessionData(),
+            document = retrievedDocument,
+            resolutionOutcome = resolutionOutcome
+        )
 
         // Then
+        assertEquals(retrievedDocument, EudiRQESUi.getSessionData().file)
         assertEquals(resolutionOutcome, EudiRQESUi.getRemoteResolutionOutcome())
     }
 

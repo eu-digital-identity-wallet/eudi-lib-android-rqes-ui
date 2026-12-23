@@ -18,9 +18,11 @@ package eu.europa.ec.eudi.rqesui.presentation.ui.container
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
 import eu.europa.ec.eudi.rqesui.presentation.extension.finish
+import eu.europa.ec.eudi.rqesui.presentation.extension.openUrl
 import eu.europa.ec.eudi.rqesui.presentation.extension.pause
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationState
@@ -28,12 +30,14 @@ import eu.europa.ec.eudi.rqesui.util.mockedUri
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.w3c.dom.Element
@@ -135,6 +139,35 @@ class TestEudiRQESContainer {
 
         // Then
         assertEquals(mockedAuthorizationCode, EudiRQESUi.getSessionData().authorizationCode)
+    }
+    //endregion
+
+    //region openUrl
+    @Test
+    fun `Given a session, When openUrl is called, Then the browser opens`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.openUrl(Uri.parse(mockedUri))
+
+        // Then
+        val intent = shadowOf(activityController.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(mockedUri, intent.dataString)
+    }
+
+    @Test
+    fun `Given a session that was reset, When openUrl is called, Then the browser stays closed`() {
+        // Given
+        val context: Context = activityController.get()
+        EudiRQESUi.reset()
+
+        // When
+        context.openUrl(Uri.parse(mockedUri))
+
+        // Then
+        assertNull(shadowOf(activityController.get()).nextStartedActivity)
     }
     //endregion
 
