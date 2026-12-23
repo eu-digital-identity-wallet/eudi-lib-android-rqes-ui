@@ -72,9 +72,14 @@ sequenceDiagram
     App->>SDK: setup(application, config)
     App->>SDK: initiate(documentUri | remoteUri)
     SDK-->>App: launches signing UI
-    SDK->>Browser: opens OAuth authorization URL
+    SDK->>Browser: opens the service authorization URL
     Browser->>QTSP: user authenticates
-    QTSP-->>App: deep link with authorization code and state (via browser redirect)
+    QTSP-->>App: deep link with code and state (via browser redirect)
+    App->>SDK: resume(authorizationCode, authorizationState)
+    SDK-->>App: user selects the signing certificate
+    SDK->>Browser: opens the credential authorization URL
+    Browser->>QTSP: user approves the signature
+    QTSP-->>App: deep link with a new code and state
     App->>SDK: resume(authorizationCode, authorizationState)
     SDK->>QTSP: sign document
     QTSP-->>SDK: signed document
@@ -333,14 +338,21 @@ return from OAuth will not work:
   and one for the credential authorization, each with its own `state`: forward each
   callback as it arrives and do not keep a state from an earlier one.
 
+Any app or web page can open the callback link, and Android can close your app while the
+user is in the browser. `resume` then has no signing session and throws `EudiRQESUiError`,
+so catch it and tell the user to start the signing again.
+
 ```kotlin
+import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.util.safeLet
 
 class HostActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        checkIntent(intent)
+        if (savedInstanceState == null) {
+            checkIntent(intent)
+        }
         // ... your normal setContent { } here
     }
 
@@ -354,11 +366,15 @@ class HostActivity : ComponentActivity() {
             intent.data?.getQueryParameter("code"),
             intent.data?.getQueryParameter("state")
         ) { code, state ->
-            EudiRQESUi.resume(
-                context = this,
-                authorizationCode = code,
-                authorizationState = state,
-            )
+            try {
+                EudiRQESUi.resume(
+                    context = this,
+                    authorizationCode = code,
+                    authorizationState = state,
+                )
+            } catch (_: EudiRQESUiError) {
+                Toast.makeText(this, "Please start the signing again", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
@@ -503,11 +519,11 @@ token) where the value should be inserted — for example
 The SDK exposes errors via `EudiRQESUiError`, a subclass of `Exception`. Methods
 that can throw it are annotated with `@Throws(EudiRQESUiError::class)`:
 
-- `EudiRQESUi.initiate(...)` — thrown if the document URI's filename cannot be
-  extracted or if the remote URI is malformed.
-- `EudiRQESUi.resume(...)` — thrown if the SDK was not initiated first (no active
-  signing session — i.e. `initiate(...)` was never called), or if the supplied
-  `context` is not an Activity.
+- `EudiRQESUi.initiate(...)` — thrown if the supplied `context` is not an Activity, or if
+  the name of the local document cannot be read. A session that is already open is kept.
+- `EudiRQESUi.resume(...)` — thrown if there is no signing session (`initiate(...)` was
+  not called, the session has ended, or Android closed your app in the meantime), or if
+  the supplied `context` is not an Activity.
 
 Failures that happen *inside* the SDK's UI (network errors during OAuth,
 certificate listing, signing, etc.) are surfaced on the in-SDK error screen and
