@@ -17,6 +17,7 @@
 package eu.europa.ec.eudi.rqesui.infrastructure
 
 import android.app.Activity
+import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -26,6 +27,7 @@ import android.provider.OpenableColumns
 import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
+import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
@@ -40,6 +42,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -62,6 +65,8 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.time.Duration.Companion.hours
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE)
@@ -105,6 +110,7 @@ class TestEudiRQESUi {
     @Before
     fun setUp() {
         closeable = MockitoAnnotations.openMocks(this)
+        whenever(activity.cacheDir).thenReturn(RuntimeEnvironment.getApplication().cacheDir)
         // Stop any Koin instance that may have been started by another test class.
         GlobalContext.stopKoin()
         // Reset the EudiRQESUi singleton's mutable state so each test starts clean.
@@ -135,6 +141,7 @@ class TestEudiRQESUi {
         setField("rqesService", null)
         setField("authorizedService", null)
         setField("remoteResolutionOutcome", null)
+        setField("cacheDir", null)
     }
 
     /** Reads the private `state` field via reflection for assertion in state-machine tests. */
@@ -163,6 +170,25 @@ class TestEudiRQESUi {
         EudiRQESUi.setRqesService(rqesService)
         EudiRQESUi.setAuthorizedService(authorizedService)
         EudiRQESUi.setRemoteResolutionOutcome(resolutionOutcome)
+    }
+
+    private fun openSessionWithFiles(): List<File> {
+        openAuthorizedSession()
+        return createSessionFiles(activity.cacheDir)
+    }
+
+    private fun getApplication(
+        mainProcess: String = Application.getProcessName()
+    ): Application = RuntimeEnvironment.getApplication().apply {
+        applicationInfo.processName = mainProcess
+    }
+
+    private fun createSessionFiles(cacheDir: File): List<File> = listOf(
+        FileHelper.getDocumentsFolder(cacheDir),
+        FileHelper.getDownloadsFolder(cacheDir),
+        FileHelper.getSignedDocumentsFolder(cacheDir),
+    ).map { folder ->
+        folder.resolve(mockedDocumentName).apply { writeText("content") }
     }
 
     private fun assertSessionForgotten() {
@@ -339,6 +365,27 @@ class TestEudiRQESUi {
         // Then
         assertEquals("Context Error", localError.title)
         assertEquals("Context Error", remoteError.title)
+        assertSame(openSession, EudiRQESUi.getSessionData())
+    }
+
+    // Case 5
+    // 1. A session is open and the name of the next document cannot be read.
+    // Expected Result:
+    // 1. The error is thrown and the open session is kept.
+    @Test
+    fun `Given Case 5, When initiate is called with a document without a name, Then the open session is kept`() {
+        // Given
+        openSession()
+        val openSession = EudiRQESUi.getSessionData()
+        mockFileNameLookup(activity, name = null)
+
+        // When
+        val error = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+        }
+
+        // Then
+        assertEquals("File Error", error.title)
         assertSame(openSession, EudiRQESUi.getSessionData())
     }
     //endregion
@@ -691,6 +738,146 @@ class TestEudiRQESUi {
         // Then
         assertNull(EudiRQESUi.getAuthorizedService())
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+    }
+    //endregion
+
+    //region files of the session
+    // Case 1
+    // 1. The files of an earlier session are left, because the app was closed.
+    // Expected Result:
+    // 1. setup() deletes them, except the signed document, which another app may still have to read.
+    @Test
+    fun `Given Case 1, When setup is called, Then the files of the earlier session are deleted`() {
+        // Given
+        val application = getApplication()
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(listOf(sessionFiles.last()), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 2
+    // 1. The host has a second process, which runs setup() too.
+    // Expected Result:
+    // 1. The files stay, because they can belong to a session of the main process.
+    @Test
+    fun `Given Case 2, When setup is called in another process, Then the files are kept`() {
+        // Given
+        val application = getApplication(mainProcess = "main")
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(sessionFiles, sessionFiles.filter { it.exists() })
+    }
+
+    // Case 3
+    // 1. A session is open and the host calls setup() again.
+    // Expected Result:
+    // 1. The files stay, because the session still needs them.
+    @Test
+    fun `Given Case 3, When setup is called during a session, Then the files are kept`() {
+        // Given
+        openAuthorizedSession()
+        val application = getApplication()
+        val sessionFiles = createSessionFiles(application.cacheDir)
+
+        // When
+        EudiRQESUi.setup(application = application, config = config)
+
+        // Then
+        assertEquals(sessionFiles, sessionFiles.filter { it.exists() })
+    }
+
+    // Case 4
+    // 1. The user has shared the signed document and finishes.
+    // 2. A new session starts, and another one a day later.
+    // Expected Result:
+    // 1. Only the signed document stays when the session ends.
+    // 2. The session a day later deletes it.
+    @Test
+    fun `Given Case 4, When the document was shared, Then it stays for a day`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+        EudiRQESUi.setSignedDocumentShared()
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertEquals(listOf(sessionFiles.last()), sessionFiles.filter { it.exists() })
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertTrue(sessionFiles.last().exists())
+
+        // When
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+
+        // Then
+        assertTrue(sessionFiles.last().exists())
+        assertFalse(EudiRQESUi.getSessionData().isSignedDocumentShared)
+
+        // When
+        sessionFiles.last()
+            .setLastModified(System.currentTimeMillis() - 25.hours.inWholeMilliseconds)
+        EudiRQESUi.initiate(activity, DocumentUri(Uri.parse(mockedLocalFileUri)))
+
+        // Then
+        assertFalse(sessionFiles.last().exists())
+    }
+
+    // Case 5
+    // 1. The user finishes without sharing the signed document.
+    // Expected Result:
+    // 1. Every file of the session is deleted.
+    @Test
+    fun `Given Case 5, When the document was not shared, Then every file is deleted at the end`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertEquals(emptyList<File>(), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 6
+    // 1. The user has shared the signed document, and the host ends the session.
+    // Expected Result:
+    // 1. Every file of the session is deleted, the shared document too.
+    @Test
+    fun `Given Case 6, When reset is called, Then the shared document is deleted too`() {
+        // Given
+        val sessionFiles = openSessionWithFiles()
+        EudiRQESUi.setSignedDocumentShared()
+
+        // When
+        EudiRQESUi.reset()
+
+        // Then
+        assertEquals(emptyList<File>(), sessionFiles.filter { it.exists() })
+    }
+
+    // Case 7
+    // 1. The host has ended the session while the user taps Share.
+    // Expected Result:
+    // 1. Nothing happens: there is no session to change.
+    @Test
+    fun `Given Case 7, When setSignedDocumentShared is called without a session, Then no session is created`() {
+        // When
+        EudiRQESUi.setSignedDocumentShared()
+
+        // Then
+        assertThrows(EudiRQESUiError::class.java) { EudiRQESUi.getSessionData() }
     }
     //endregion
 

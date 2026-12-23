@@ -177,6 +177,7 @@ internal class SuccessViewModel(
 
             is Event.BottomSheet.ShareDocument.PrimaryButtonPressed -> {
                 hideBottomSheet()
+                successInteractor.setSignedDocumentShared()
 
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/pdf"

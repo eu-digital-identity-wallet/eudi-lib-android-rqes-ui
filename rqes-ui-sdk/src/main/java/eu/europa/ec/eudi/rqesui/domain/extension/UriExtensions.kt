@@ -20,11 +20,13 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
+import java.io.File
 
 /**
  * Retrieves the file name from a given [Uri].
  *
- * The name is read from the provider of the [Uri], through the content resolver.
+ * The name is read from the provider of the [Uri], through the content resolver. Only its last part
+ * is used, because the provider belongs to another app and the name becomes the name of a file.
  *
  * @param context The [Context] used to access the content resolver.
  * @return A [Result] containing the file name, or an [EudiRQESUiError] if the provider refuses the
@@ -34,8 +36,8 @@ internal fun Uri.getFileName(context: Context): Result<String> = try {
     val fileName = context.contentResolver.query(this, null, null, null, null)?.use { cursor ->
         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
-    }
-    if (fileName.isNullOrEmpty()) {
+    }?.let { File(it).name }
+    if (fileName.isNullOrEmpty() || fileName == "." || fileName == "..") {
         Result.failure(createFileNameError())
     } else {
         Result.success(fileName)

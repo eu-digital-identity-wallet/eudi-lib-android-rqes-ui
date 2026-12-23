@@ -69,6 +69,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.Mockito.mockStatic
@@ -92,6 +93,9 @@ import java.net.URI
 class TestRqesController {
     @get:Rule
     val coroutineRule = CoroutineTestRule()
+
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
     @Mock
     private lateinit var eudiRQESUi: EudiRQESUi
@@ -166,6 +170,8 @@ class TestRqesController {
             .thenReturn(mockedGenericErrorTitle)
         whenever(resourceProvider.getSignedDocumentsCache())
             .thenReturn(RuntimeEnvironment.getApplication().cacheDir)
+        whenever(resourceProvider.getDocumentsCache())
+            .thenReturn(temporaryFolder.root)
     }
 
     @After
@@ -1388,6 +1394,10 @@ class TestRqesController {
                 httpsUrl.value.toString().toUriOrEmpty(),
                 (result as EudiRqesGetCredentialAuthorizationUrlPartialState.Success).authorizationUrl
             )
+            assertEquals(
+                listOf(mockedDocumentName),
+                temporaryFolder.root.list().orEmpty().toList()
+            )
         }
 
     // Case 4
@@ -1428,6 +1438,17 @@ class TestRqesController {
                 (result as EudiRqesGetCredentialAuthorizationUrlPartialState.Failure).error.message
             )
         }
+    //endregion
+
+    //region setSignedDocumentShared
+    @Test
+    fun `Given a session, When setSignedDocumentShared is called, Then the session keeps the signed document`() {
+        // When
+        rqesController.setSignedDocumentShared()
+
+        // Then
+        verify(eudiRQESUi).setSignedDocumentShared()
+    }
     //endregion
 
     //region saveSignedDocuments

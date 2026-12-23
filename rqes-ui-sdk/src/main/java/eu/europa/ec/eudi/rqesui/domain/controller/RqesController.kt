@@ -48,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 internal interface RqesController {
 
@@ -84,6 +85,8 @@ internal interface RqesController {
         originalDocumentName: String,
         signedDocuments: SignedDocuments,
     ): EudiRqesSaveSignedDocumentsPartialState
+
+    fun setSignedDocumentShared()
 }
 
 internal class RqesControllerImpl(
@@ -400,7 +403,10 @@ internal class RqesControllerImpl(
                     val fileToBeSigned = uriToFile(
                         context = resourceProvider.provideContext(),
                         uri = safeSelectedFile.uri,
-                        fileName = safeSelectedFile.documentName
+                        destination = File(
+                            resourceProvider.getDocumentsCache(),
+                            safeSelectedFile.documentName
+                        )
                     ).getOrThrow()
 
                     // Prepare the documents to sign
@@ -557,6 +563,10 @@ internal class RqesControllerImpl(
                 )
             }
         }
+    }
+
+    override fun setSignedDocumentShared() {
+        eudiRQESUi.setSignedDocumentShared()
     }
 
     private fun createRqesService(qtspData: QtspData): EudiRqesCreateServicePartialState {

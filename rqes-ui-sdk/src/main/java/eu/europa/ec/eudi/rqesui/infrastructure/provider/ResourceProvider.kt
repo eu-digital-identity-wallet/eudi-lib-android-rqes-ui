@@ -23,6 +23,7 @@ import androidx.annotation.RawRes
 import androidx.annotation.StringRes
 import eu.europa.ec.eudi.rqesui.domain.controller.LocalizationController
 import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
+import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
 import java.io.File
 
 internal interface ResourceProvider {
@@ -37,8 +38,8 @@ internal interface ResourceProvider {
     fun genericServiceErrorMessage(): String
     fun getLocalizedString(localizableKey: LocalizableKey, args: List<String> = emptyList()): String
     fun getSignedDocumentsCache(): File
-
     fun getDownloadsCache(): File
+    fun getDocumentsCache(): File
 }
 
 internal class ResourceProviderImpl(
@@ -94,13 +95,12 @@ internal class ResourceProviderImpl(
         return localizationController.get(localizableKey, args)
     }
 
-    override fun getSignedDocumentsCache(): File = File(
-        context.cacheDir,
-        "signed_pdfs"
-    ).apply {
-        mkdirs()
-    }
+    override fun getSignedDocumentsCache(): File =
+        FileHelper.getSignedDocumentsFolder(context.cacheDir)
 
     override fun getDownloadsCache(): File =
-        File(context.cacheDir, "downloads").apply { mkdirs() }
+        FileHelper.getDownloadsFolder(context.cacheDir)
+
+    override fun getDocumentsCache(): File =
+        FileHelper.getDocumentsFolder(context.cacheDir)
 }

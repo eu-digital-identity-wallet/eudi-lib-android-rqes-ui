@@ -185,5 +185,43 @@ class TestUriExtensionsKt {
         assertTrue(exception is EudiRQESUiError)
         assertEquals(refusal, exception?.cause)
     }
+
+    @Test
+    fun `Given a name with a path, When getFileName is called, Then only its last part is returned`() {
+        listOf("../../databases/$mockedDocumentName", "/data/$mockedDocumentName").forEach { name ->
+            // Given
+            mockName(name)
+
+            // When
+            val fileNameResult = fileUri.getFileName(context)
+
+            // Then
+            assertEquals(mockedDocumentName, fileNameResult.getOrThrow())
+        }
+    }
+
+    @Test
+    fun `Given a name that is only a path, When getFileName is called, Then failure result is returned`() {
+        listOf(".", "..", "documents/..", "/").forEach { name ->
+            // Given
+            mockName(name)
+
+            // When
+            val fileNameResult = fileUri.getFileName(context)
+
+            // Then
+            assertTrue(name, fileNameResult.exceptionOrNull() is EudiRQESUiError)
+        }
+    }
+    //endregion
+
+    //region helper functions
+    private fun mockName(name: String) {
+        whenever(context.contentResolver).thenReturn(contentResolver)
+        whenever(contentResolver.query(fileUri, null, null, null, null)).thenReturn(cursor)
+        whenever(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
+        whenever(cursor.moveToFirst()).thenReturn(true)
+        whenever(cursor.getString(0)).thenReturn(name)
+    }
     //endregion
 }

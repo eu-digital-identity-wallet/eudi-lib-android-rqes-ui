@@ -56,6 +56,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -368,6 +370,7 @@ class TestSuccessViewModel {
     // Case 9 Expected Result:
     // 1. The bottom sheet should be closed (Effect.CloseBottomSheet).
     // 2. An effect of type Effect.SharePdf should be emitted, indicating that the document will be shared.
+    // 3. The signed document should be kept for the app that receives it.
     @Test
     fun `Given Case 9, When setEvent is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -383,6 +386,7 @@ class TestSuccessViewModel {
                 assertTrue(awaitItem() is Effect.CloseBottomSheet)
                 assertTrue(awaitItem() is Effect.SharePdf)
             }
+            verify(successInteractor).setSignedDocumentShared()
         }
 
     // Case 10
@@ -391,6 +395,7 @@ class TestSuccessViewModel {
     // Case 10 Expected Result:
     // 1. The bottom sheet should be closed (Effect.CloseBottomSheet).
     // 2. The current screen should be finished (Effect.Navigation.Finish).
+    // 3. The signed document should not be kept.
     @Test
     fun `Given Case 10, When setEvent is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -405,6 +410,7 @@ class TestSuccessViewModel {
                 assertTrue(awaitItem() is Effect.CloseBottomSheet)
                 assertTrue(awaitItem() is Effect.Navigation.Finish)
             }
+            verify(successInteractor, never()).setSignedDocumentShared()
         }
 
     // Case 11

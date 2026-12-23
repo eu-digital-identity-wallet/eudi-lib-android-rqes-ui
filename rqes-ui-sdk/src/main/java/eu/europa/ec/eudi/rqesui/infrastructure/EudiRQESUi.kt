@@ -27,6 +27,7 @@ import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
 import eu.europa.ec.eudi.rqesui.domain.di.base.eudiRqesUiModules
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.extension.getFileName
+import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
 import eu.europa.ec.eudi.rqesui.domain.util.Constants.SDK_STATE
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
@@ -40,6 +41,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.KoinApplication
 import org.koin.core.context.GlobalContext.startKoin
+import java.io.File
 
 @JvmInline
 value class RemoteUri(val uri: Uri)
@@ -62,6 +64,7 @@ object EudiRQESUi {
     private var rqesService: RQESService? = null
     private var authorizedService: RQESService.Authorized? = null
     private var remoteResolutionOutcome: ResolutionOutcome? = null
+    private var cacheDir: File? = null
 
     private val _resetFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -76,6 +79,10 @@ object EudiRQESUi {
         koinApplication: KoinApplication? = null
     ) {
         _eudiRQESUiConfig = config
+        cacheDir = application.cacheDir
+        if (!isSessionOpen() && isMainProcess(application)) {
+            FileHelper.deleteLeftoverFiles(application.cacheDir)
+        }
         setupKoin(application, koinApplication)
     }
 
@@ -174,18 +181,27 @@ object EudiRQESUi {
      * signed document. A redirect that arrives later is refused: [resume] throws an
      * [EudiRQESUiError] until one of the `initiate()` methods starts a new session.
      *
-     * The SDK does the same by itself when the user finishes or cancels the signing. Calling this
-     * function without a session has no effect.
+     * The SDK does the same by itself when the user finishes or cancels the signing. It then keeps
+     * a signed document that the user has shared, because the app that receives it may read it
+     * later. [setup] or the next session deletes it once it is a day old. This function deletes
+     * that document too.
      */
     fun reset() {
-        endSession()
+        clearSession()
+        deleteSessionFiles()
         _resetFlow.tryEmit(Unit)
     }
 
     /**
-     * Forgets everything that belongs to the current session. The configuration is kept.
+     * Ends the session because the user finished or cancelled the signing.
      */
     internal fun endSession() {
+        val currentSession = sessionData ?: return
+        clearSession()
+        deleteSessionFiles(shouldKeepSignedDocuments = currentSession.isSignedDocumentShared)
+    }
+
+    private fun clearSession() {
         sessionData = null
         rqesService = null
         authorizedService = null
@@ -248,6 +264,13 @@ object EudiRQESUi {
         this.sessionData = sessionData
     }
 
+    /**
+     * Keeps the signed document when the session ends.
+     */
+    internal fun setSignedDocumentShared() {
+        sessionData = sessionData?.copy(isSignedDocumentShared = true)
+    }
+
     internal fun isSessionOpen(): Boolean = sessionData != null
 
     internal fun getSessionData(): SessionData {
@@ -285,7 +308,9 @@ object EudiRQESUi {
             )
         }
 
-        endSession()
+        clearSession()
+        cacheDir = activity.cacheDir
+        FileHelper.deleteLeftoverFiles(activity.cacheDir)
 
         sessionData = SessionData(
             file = documentData,
@@ -372,6 +397,22 @@ object EudiRQESUi {
         }
     }
 
+    private fun deleteSessionFiles(shouldKeepSignedDocuments: Boolean = false) {
+        cacheDir?.let { safeCacheDir ->
+            FileHelper.deleteSessionFiles(
+                cacheDir = safeCacheDir,
+                shouldKeepSignedDocuments = shouldKeepSignedDocuments
+            )
+        }
+    }
+
+    /**
+     * Whether this is the process with the screens of the host app. The other processes of the host
+     * run [setup] too, and must not delete the files of a session that is open here.
+     */
+    private fun isMainProcess(application: Application): Boolean =
+        Application.getProcessName() == application.applicationInfo.processName
+
     private fun setState(state: State) {
         this.state = state
     }
@@ -406,5 +447,6 @@ object EudiRQESUi {
         val qtsp: QtspData?,
         val authorizationCode: String?,
         val authorizationState: String?,
+        val isSignedDocumentShared: Boolean = false,
     )
 }
