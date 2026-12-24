@@ -126,7 +126,7 @@ Implement `EudiRQESUiConfig` to supply runtime configuration to the SDK.
 | `documentRetrievalConfig` | Yes      | —                                  | Certificate-trust policy for resolving remote documents (required even for local-only flows). |
 | `translations`            | No       | English defaults built into the SDK | Override or extend localized strings.                                  |
 | `themeManager`            | No       | Built-in light/dark theme          | Customize colors and typography (see [Theming](#theming-and-rebranding)). |
-| `printLogs`               | No       | `false`                            | Enable Timber debug logging.                                           |
+| `printLogs`               | No       | `false`                            | Print logs with Timber. If your app has planted trees, only those get the logs. |
 | `signingLogger`           | No       | `null`                             | Receive signing results (see [Optional signing logs](#optional-signing-logs)). |
 
 Example (mirrors the [`:test-app`](test-app/) reference implementation):
