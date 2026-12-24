@@ -43,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import eu.europa.ec.eudi.rqesui.infrastructure.theme.values.divider
@@ -306,7 +309,10 @@ private fun <T : ViewEvent> OptionListItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(SIZE_SMALL.dp))
             .background(bottomSheetDefaultBackgroundColor)
-            .throttledClickable {
+            .semantics {
+                item.radioButtonSelected?.let { selected = it }
+            }
+            .throttledClickable(role = item.radioButtonSelected?.let { Role.RadioButton }) {
                 onIndexSelected()
             }
             .padding(
