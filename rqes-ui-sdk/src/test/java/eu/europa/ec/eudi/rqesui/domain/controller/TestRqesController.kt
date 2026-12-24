@@ -84,6 +84,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -325,15 +326,14 @@ class TestRqesController {
     // Case 1
     // 1. Mock the RQES service configuration to simulate a successful setup of the service.
     // 2. Mock the `qtspData` to represent the selected QTSP.
-    // 3. Ensure `eudiRQESUi.getSessionData()` returns the current selection.
     // Expected Result:
     // 1. The function should return an instance of `EudiRqesSetSelectedQtspPartialState.Success`.
     // 2. The success state should include a non-null service object, representing the created RQES service.
+    // 3. The session keeps the selection.
     @Test
     fun `Given Case 1, When setSelectedQtsp is called, Then the expected result is returned`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
         mockQTSPData(qtspData = qtspData)
 
         // When
@@ -342,10 +342,11 @@ class TestRqesController {
         // Then
         assertTrue(result is EudiRqesSetSelectedQtspPartialState.Success)
         assertNotNull((result as EudiRqesSetSelectedQtspPartialState.Success).service)
+        verify(eudiRQESUi).setSelectedQtsp(qtspData)
     }
 
     // Case 2
-    // 1. The `getSessionData` method in `eudiRQESUi` throws an exception with specific message.
+    // 1. The `setSelectedQtsp` method in `eudiRQESUi` throws an exception with specific message.
     // Expected Result:
     // 1. The function should return an instance of `EudiRqesSetSelectedQtspPartialState.Failure`.
     // 2. The failure state should confirm that the exception is caught and the failure is handled appropriately.
@@ -353,7 +354,7 @@ class TestRqesController {
     fun `Given Case 2, When setSelectedQtsp is called, Then the expected result is returned`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenThrow(mockedExceptionWithMessage)
+        whenever(eudiRQESUi.setSelectedQtsp(qtspData)).thenThrow(mockedExceptionWithMessage)
         mockQTSPData(qtspData = qtspData)
 
         // When
@@ -371,7 +372,6 @@ class TestRqesController {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
         whenever(eudiRQESUiConfig.signingLogger).thenReturn(signingLogger)
-        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
         mockQTSPData(qtspData = qtspData)
 
         // When
@@ -389,7 +389,6 @@ class TestRqesController {
     fun `Given a conformance level, When setSelectedQtsp is called, Then only LT and LTA ask for revocation information`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
         mapOf(
             ConformanceLevel.ADES_B_B to false,
             ConformanceLevel.ADES_B_T to false,
@@ -1391,6 +1390,7 @@ class TestRqesController {
     // 1. The function returns Success with the parsed authorization Uri.
     // 2. The document is signed with the conformance level of the selected QTSP.
     // 3. The document is copied to the folder of the session.
+    // 4. The SDK stops waiting for an earlier redirect before the library prepares the new request.
     /**
      * A real file is created on disk and its file:// URI is used so the contentResolver can
      * open it.
@@ -1432,8 +1432,11 @@ class TestRqesController {
                 (result as EudiRqesGetCredentialAuthorizationUrlPartialState.Success).authorizationUrl
             )
             val documents = argumentCaptor<UnsignedDocuments>()
-            verify(rqesServiceAuthorized)
-                .getCredentialAuthorizationUrl(any(), documents.capture(), anyOrNull())
+            inOrder(eudiRQESUi, rqesServiceAuthorized) {
+                verify(eudiRQESUi).cancelCallback()
+                verify(rqesServiceAuthorized)
+                    .getCredentialAuthorizationUrl(any(), documents.capture(), anyOrNull())
+            }
             assertEquals(
                 listOf(ConformanceLevel.ADES_B_T),
                 documents.firstValue.map { it.signingConfig.conformanceLevel }
@@ -1910,15 +1913,15 @@ class TestRqesController {
 
     //region setSelectedQtsp - outer getOrElse elvis fallback
     // Case 5
-    // 1. Exception without message is thrown by getSessionData (called inside the runCatching body
-    //    when constructing copy(qtsp = qtspData)).
+    // 1. Exception without message is thrown by eudiRQESUi.setSelectedQtsp (called inside the
+    //    runCatching body).
     // Expected Result:
     // 1. The function returns Failure with the generic error message (outer getOrElse elvis fallback).
     @Test
     fun `Given Case 5, When setSelectedQtsp outer getOrElse runs with no-message exception, Then generic error is returned`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenThrow(mockedExceptionWithNoMessage)
+        whenever(eudiRQESUi.setSelectedQtsp(qtspData)).thenThrow(mockedExceptionWithNoMessage)
         mockQTSPData(qtspData = qtspData)
 
         // When
@@ -1944,7 +1947,6 @@ class TestRqesController {
     fun `Given Case 3, When setSelectedQtsp triggers createRqesService failure, Then SetSelectedQtsp Failure is returned`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
         mockQTSPData(qtspData = qtspData)
         whenever(resourceProvider.getSignedDocumentsCache())
             .thenThrow(mockedExceptionWithMessage)
@@ -1968,7 +1970,6 @@ class TestRqesController {
     fun `Given Case 4, When setSelectedQtsp triggers createRqesService failure with no message, Then generic error is returned`() {
         // Given
         whenever(eudiRQESUi.getEudiRQESUiConfig()).thenReturn(eudiRQESUiConfig)
-        whenever(eudiRQESUi.getSessionData()).thenReturn(sessionData)
         mockQTSPData(qtspData = qtspData)
         whenever(resourceProvider.getSignedDocumentsCache())
             .thenThrow(mockedExceptionWithNoMessage)

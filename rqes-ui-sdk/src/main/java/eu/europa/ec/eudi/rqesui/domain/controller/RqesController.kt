@@ -255,11 +255,7 @@ internal class RqesControllerImpl(
     override fun setSelectedQtsp(qtspData: QtspData): EudiRqesSetSelectedQtspPartialState {
         return runCatching {
 
-            eudiRQESUi.setSessionData(
-                eudiRQESUi.getSessionData().copy(
-                    qtsp = qtspData
-                )
-            )
+            eudiRQESUi.setSelectedQtsp(qtspData)
 
             when (val result = createRqesService(qtspData)) {
                 is EudiRqesCreateServicePartialState.Failure -> {
@@ -434,6 +430,8 @@ internal class RqesControllerImpl(
                             ),
                         )
                     )
+
+                    eudiRQESUi.cancelCallback()
 
                     val authorizationUrl = authorizedService
                         .getCredentialAuthorizationUrl(

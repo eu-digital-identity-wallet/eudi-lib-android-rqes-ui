@@ -206,7 +206,9 @@ object EudiRQESUi {
      * for example, when the user leaves the host app during a signing and comes back through its
      * launcher icon.
      *
-     * Nothing is authorized or signed a second time. A step that is still running goes on.
+     * An authorization or a signing that is still running goes on, and nothing is authorized or
+     * signed a second time. If your app has a lock of its own, call this function only after the
+     * user has unlocked it, because the SDK opens its screen in front of yours.
      *
      * @param context The Activity [Context] used to launch the SDK.
      * @return Whether there is an open session. Without one, nothing happens.
@@ -231,6 +233,14 @@ object EudiRQESUi {
         sessionData = sessionData?.copy(
             expectedState = authorizationUrl.getQueryParameter(STATE_PARAMETER)
         )
+    }
+
+    /**
+     * Stops waiting for the redirect of an earlier authorization request. A new request replaces
+     * it, so its code would be refused and the signing would end in an error.
+     */
+    internal fun cancelCallback() = synchronized(sessionLock) {
+        sessionData = sessionData?.copy(expectedState = null)
     }
 
     /**
@@ -380,6 +390,13 @@ object EudiRQESUi {
     }
 
     /**
+     * Keeps the QTSP that the user has chosen. Its authorization replaces an earlier one.
+     */
+    internal fun setSelectedQtsp(qtsp: QtspData) = synchronized(sessionLock) {
+        sessionData = getSessionData().copy(qtsp = qtsp, expectedState = null)
+    }
+
+    /**
      * Keeps the signed document when the session ends.
      */
     internal fun setSignedDocumentShared() = synchronized(sessionLock) {
@@ -428,12 +445,14 @@ object EudiRQESUi {
         FileHelper.deleteLeftoverFiles(activity.cacheDir)
 
         synchronized(sessionLock) {
-            sessionData = SessionData(
-                file = documentData,
-                remoteUrl = remoteUri,
-                qtsp = null,
-                authorizationCode = null,
-                authorizationState = null,
+            setSessionData(
+                SessionData(
+                    file = documentData,
+                    remoteUrl = remoteUri,
+                    qtsp = null,
+                    authorizationCode = null,
+                    authorizationState = null,
+                )
             )
             setState(
                 State.Initial(

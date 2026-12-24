@@ -804,6 +804,64 @@ class TestEudiRQESUi {
         // Then
         assertEquals("Context Error", error.title)
     }
+
+    /**
+     * 1. The user is in the browser, comes back and chooses a service or a certificate again.
+     * 2. The user returns to the browser and approves the first request there.
+     *
+     * Expected result:
+     * The new request has replaced the first one, whose code would be refused. So the SDK shows its
+     * current step again, and the signing stays open.
+     */
+    @Test
+    fun `Given a new authorization, When the redirect of the earlier one arrives, Then the step stays`() {
+        // Given
+        val replacements = listOf(
+            { EudiRQESUi.setSelectedQtsp(qtspData) },
+            { EudiRQESUi.cancelCallback() }
+        )
+
+        replacements.forEach { replaceAuthorization ->
+            openSession()
+            EudiRQESUi.waitForCallback(authorizationUri)
+            replaceAuthorization()
+
+            // When
+            EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+
+            // Then
+            assertNull(EudiRQESUi.getSessionData().authorizationCode)
+            assertEquals(
+                EudiRQESUi.State.Initial(file = Uri.parse(mockedLocalFileUri)),
+                launchedStates().last()
+            )
+        }
+    }
+
+    @Test
+    fun `Given a signing, When setSelectedQtsp is called, Then the session keeps the service`() {
+        // Given
+        openSession()
+
+        // When
+        EudiRQESUi.setSelectedQtsp(qtspData)
+
+        // Then
+        assertEquals(qtspData, EudiRQESUi.getSessionData().qtsp)
+    }
+
+    @Test
+    fun `Given an ended signing, When setSelectedQtsp is called, Then the session stays closed`() {
+        // Given
+        openSession()
+        EudiRQESUi.reset()
+
+        // Then
+        assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.setSelectedQtsp(qtspData)
+        }
+        assertFalse(EudiRQESUi.isSessionOpen())
+    }
     //endregion
 
     //region runInSession
