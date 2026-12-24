@@ -42,9 +42,6 @@ internal abstract class MviViewModel<Event : ViewEvent, UiState : ViewState, Eff
     private val _effect: Channel<Effect> = Channel()
     val effect = _effect.receiveAsFlow()
 
-    private val _viewStateHistory: Channel<UiState> = Channel()
-    val viewStateHistory get() = _viewStateHistory.receiveAsFlow()
-
     private val firedOneTimeKeys = mutableSetOf<String>()
 
     init {
@@ -58,7 +55,6 @@ internal abstract class MviViewModel<Event : ViewEvent, UiState : ViewState, Eff
     protected fun setState(reducer: UiState.() -> UiState) {
         val newState = viewState.value.reducer()
         _viewState.update { newState }
-        notifyViewStateHistoryChanged(newState)
     }
 
     private fun subscribeToEvents() {
@@ -67,10 +63,6 @@ internal abstract class MviViewModel<Event : ViewEvent, UiState : ViewState, Eff
                 handleEvents(it)
             }
         }
-    }
-
-    private fun notifyViewStateHistoryChanged(state: UiState) {
-        viewModelScope.launch { _viewStateHistory.send(state) }
     }
 
     abstract fun handleEvents(event: Event)
