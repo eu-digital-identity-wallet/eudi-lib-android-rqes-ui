@@ -379,6 +379,9 @@ When no authorization is open, `resume` shows the current step of the signing ag
 the link has brought your Activity in front of the SDK. A signing that has already started goes
 on meanwhile.
 
+If the user declines at the signing service, the link carries an `error` and no `code`. Do not
+forward it: the signing ends when the next one starts or when you call `reset()`.
+
 Without a signing session, for example because Android has closed your app while the user was
 in the browser, `resume` throws `EudiRQESUiError`, so catch it and tell the user to start the
 signing again.
