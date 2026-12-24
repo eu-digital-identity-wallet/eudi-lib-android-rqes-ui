@@ -144,8 +144,8 @@ class RQESConfigImpl(val context: Context) : EudiRQESUiConfig {
                 // Timestamp Authority URL. Used only by a conformanceLevel with a timestamp.
                 tsaUrl = "https://timestamp.sectigo.com/qualified",
                 // OAuth2 client credentials issued by the QTSP. These are public demo values.
-                clientId = "wallet-client-tester",
-                clientSecret = "somesecrettester2",
+                clientId = "wallet-client",
+                clientSecret = "somesecret2",
                 // Deep link the QTSP redirects to after authorization.
                 // Must match your app's intent filter (see section 3).
                 authFlowRedirectionURI = URI.create("rqes://oauth/callback"),
