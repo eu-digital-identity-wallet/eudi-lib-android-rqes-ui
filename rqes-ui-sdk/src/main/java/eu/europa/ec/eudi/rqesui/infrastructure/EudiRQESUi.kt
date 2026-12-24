@@ -202,6 +202,27 @@ object EudiRQESUi {
     }
 
     /**
+     * Shows the current step of the open signing session again. Android closes the SDK's screen,
+     * for example, when the user leaves the host app during a signing and comes back through its
+     * launcher icon.
+     *
+     * Nothing is authorized or signed a second time. A step that is still running goes on.
+     *
+     * @param context The Activity [Context] used to launch the SDK.
+     * @return Whether there is an open session. Without one, nothing happens.
+     * @throws EudiRQESUiError If a non-Activity context is provided.
+     */
+    @Throws(EudiRQESUiError::class)
+    fun showOpenSession(context: Context): Boolean {
+        val activity = requireActivity(context)
+        if (!isSessionOpen()) {
+            return false
+        }
+        launchSDK(activity)
+        return true
+    }
+
+    /**
      * Lets [resume] continue this session once, with the redirect of this authorization request.
      *
      * @param authorizationUrl The url that the user has just opened in the browser.

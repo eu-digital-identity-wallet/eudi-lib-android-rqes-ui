@@ -83,6 +83,9 @@ class TestRQESActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         checkIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN) {
+            EudiRQESUi.showOpenSession(context = this)
+        }
     }
 
     private fun checkIntent(intent: Intent) {

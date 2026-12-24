@@ -380,7 +380,8 @@ the link has brought your Activity in front of the SDK. A signing that has alrea
 on meanwhile.
 
 If the user declines at the signing service, the link carries an `error` and no `code`. Do not
-forward it: the signing ends when the next one starts or when you call `reset()`.
+forward it. The signing stays open: show it again with `showOpenSession`, or end it with `reset()`
+(see [Ending a session](#6-ending-a-session)).
 
 Without a signing session, for example because Android has closed your app while the user was
 in the browser, `resume` throws `EudiRQESUiError`, so catch it and tell the user to start the
@@ -467,6 +468,22 @@ EudiRQESUi.reset()
 This closes the SDK's screen, forgets the authorization with the QTSP and deletes the SDK's copies
 of the documents. A session also stays open while the user is in the browser, or if your app closes
 the SDK's screen in another way, so call `reset()` if the signing must not continue.
+
+Android closes the SDK's screen when the user leaves your app during a signing and comes back
+through its launcher icon, because your Activity is `singleTask`. To show the current step again,
+call `showOpenSession` when that intent arrives. It returns `false` if no signing is open. If your
+app has a lock of its own, call it only after the user has unlocked your app, because the SDK opens
+its screen in front of yours. In the Activity of [section 4](#4-host-activity-setup):
+
+```kotlin
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    checkIntent(intent)
+    if (intent.action == Intent.ACTION_MAIN) {
+        EudiRQESUi.showOpenSession(context = this)
+    }
+}
+```
 
 The SDK keeps its copies in the cache of your app and deletes them when the session ends. A signed
 document that the user has shared stays, because the app that receives it may read it later.
@@ -587,6 +604,7 @@ that can throw it are annotated with `@Throws(EudiRQESUiError::class)`:
 - `EudiRQESUi.resume(...)` — thrown if there is no signing session (`initiate(...)` was
   not called, the session has ended, or Android closed your app in the meantime), or if
   the supplied `context` is not an Activity.
+- `EudiRQESUi.showOpenSession(...)` — thrown if the supplied `context` is not an Activity.
 
 Failures that happen *inside* the SDK's UI (network errors during OAuth,
 certificate listing, signing, etc.) are surfaced on the in-SDK error screen and

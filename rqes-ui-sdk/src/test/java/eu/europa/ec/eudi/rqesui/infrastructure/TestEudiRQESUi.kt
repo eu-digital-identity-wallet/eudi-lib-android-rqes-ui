@@ -73,6 +73,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -751,6 +752,57 @@ class TestEudiRQESUi {
 
         // Then
         assertFalse(EudiRQESUi.isSessionOpen())
+    }
+    //endregion
+
+    //region showOpenSession
+    @Test
+    fun `Given a signing at the certificate step, When showOpenSession is called, Then that step opens again`() {
+        // Given
+        openAuthorizedSession()
+        EudiRQESUi.waitForCallback(authorizationUri)
+        EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+        val session = EudiRQESUi.getSessionData()
+
+        // When
+        val isShown = EudiRQESUi.showOpenSession(activity)
+
+        // Then
+        assertTrue(isShown)
+        assertEquals(
+            listOf(
+                EudiRQESUi.State.Initial(file = Uri.parse(mockedLocalFileUri)),
+                EudiRQESUi.State.Certificate,
+                EudiRQESUi.State.Certificate
+            ),
+            launchedStates()
+        )
+        assertEquals(session, EudiRQESUi.getSessionData())
+        assertSame(authorizedService, EudiRQESUi.getAuthorizedService())
+    }
+
+    @Test
+    fun `Given no signing, When showOpenSession is called, Then nothing opens`() {
+        // When
+        val isShown = EudiRQESUi.showOpenSession(activity)
+
+        // Then
+        assertFalse(isShown)
+        verify(activity, never()).startActivity(any<Intent>())
+    }
+
+    @Test
+    fun `Given a context that is no Activity, When showOpenSession is called, Then it is refused`() {
+        // Given
+        openSession()
+
+        // When
+        val error = assertThrows(EudiRQESUiError::class.java) {
+            EudiRQESUi.showOpenSession(nonActivityContext)
+        }
+
+        // Then
+        assertEquals("Context Error", error.title)
     }
     //endregion
 
