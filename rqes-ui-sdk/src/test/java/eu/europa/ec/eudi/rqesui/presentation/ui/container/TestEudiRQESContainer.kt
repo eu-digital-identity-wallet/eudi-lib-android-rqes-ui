@@ -113,6 +113,23 @@ class TestEudiRQESContainer {
     }
     //endregion
 
+    //region onNewIntent
+    @Test
+    fun `Given an open screen, When the host starts another signing, Then a new screen shows it`() {
+        // Given
+        val intent = Intent(activityController.get(), EudiRQESContainer::class.java)
+
+        // When
+        activityController.newIntent(intent)
+
+        // Then
+        val activity = activityController.get()
+        assertTrue(activity.isFinishing)
+        assertEquals(intent, shadowOf(activity).nextStartedActivity)
+        assertTrue(EudiRQESUi.isSessionOpen())
+    }
+    //endregion
+
     //region finish and pause
     @Test
     fun `Given a session, When finish is called, Then the session is over`() {
