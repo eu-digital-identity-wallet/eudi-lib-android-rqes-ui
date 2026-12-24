@@ -118,7 +118,6 @@ internal fun OptionsSelectionScreen(
                 when (navigationEffect) {
                     is Effect.Navigation.SwitchScreen -> navController.navigate(navigationEffect.screenRoute)
                     is Effect.Navigation.Finish -> context.finish()
-                    is Effect.Navigation.Pause -> context.pause()
                 }
             },
             paddingValues = paddingValues,
@@ -234,7 +233,11 @@ private fun Content(
                 }
 
                 is Effect.OpenUrl -> {
-                    context.openUrl(uri = effect.uri)
+                    context.openUrl(
+                        uri = effect.uri,
+                        onOpened = { context.pause() },
+                        onNotOpened = { onEventSend(Event.UrlNotOpened(uri = effect.uri)) }
+                    )
                 }
 
                 is Effect.OnSelectedQtspUpdated -> {

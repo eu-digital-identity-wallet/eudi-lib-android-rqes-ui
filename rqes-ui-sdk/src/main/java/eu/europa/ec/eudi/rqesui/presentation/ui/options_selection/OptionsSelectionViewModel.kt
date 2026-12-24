@@ -87,6 +87,8 @@ internal sealed class Event : ViewEvent {
     data object AuthorizeServiceAndFetchCertificates : Event()
     data class FetchServiceAuthorizationUrl(val service: RQESService) : Event()
 
+    data class UrlNotOpened(val uri: Uri) : Event()
+
     sealed class BottomSheet : Event() {
         data class UpdateBottomSheetState(val isOpen: Boolean) : BottomSheet()
 
@@ -111,7 +113,6 @@ internal sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
         data class SwitchScreen(val screenRoute: String) : Navigation()
         data object Finish : Navigation()
-        data object Pause : Navigation()
     }
 
     data object ShowBottomSheet : Effect()
@@ -212,7 +213,26 @@ internal class OptionsSelectionViewModel(
 
             is Event.BottomBarButtonPressed -> {
                 setEffect { Effect.OpenUrl(uri = event.uri) }
-                setEffect { Effect.Navigation.Pause }
+            }
+
+            is Event.UrlNotOpened -> {
+                setState {
+                    copy(
+                        error = ContentErrorConfig(
+                            errorTitle = resourceProvider.genericErrorTitle(),
+                            onRetry = {
+                                setEvent(Event.DismissError)
+                                setEffect { Effect.OpenUrl(uri = event.uri) }
+                            },
+                            errorSubTitle = resourceProvider.getLocalizedString(
+                                LocalizableKey.UnableToOpenBrowser
+                            ),
+                            onCancel = {
+                                setEvent(Event.DismissError)
+                            }
+                        )
+                    )
+                }
             }
 
             is Event.BottomSheet.QtspSelectedOnDoneButtonPressed -> {
@@ -562,7 +582,6 @@ internal class OptionsSelectionViewModel(
                         copy(isLoading = false)
                     }
                     setEffect { Effect.OpenUrl(uri = response.authorizationUrl) }
-                    setEffect { Effect.Navigation.Pause }
                 }
             }
         }

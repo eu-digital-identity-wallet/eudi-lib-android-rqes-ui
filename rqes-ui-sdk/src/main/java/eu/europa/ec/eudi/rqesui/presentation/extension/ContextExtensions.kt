@@ -52,18 +52,26 @@ internal fun Context.pause() {
 }
 
 /**
- * Parses a string url and sends the Action View Intent, unless the SDK is closing.
+ * Opens [uri] in the app that handles it, such as the browser. Nothing happens if the SDK is closing.
  *
- * @param uri the url to parse.
+ * @param uri the url to open.
+ * @param onOpened called when an app has opened it.
+ * @param onNotOpened called when no app could. A device can have no browser, or have it disabled.
  */
-internal fun Context.openUrl(uri: Uri) {
+internal fun Context.openUrl(
+    uri: Uri,
+    onOpened: () -> Unit = {},
+    onNotOpened: () -> Unit = {},
+) {
     if ((this as? EudiRQESContainer)?.isFinishing == true) {
         return
     }
-    try {
+    runCatching {
         startActivity(Intent(Intent.ACTION_VIEW, uri))
-    } catch (_: Exception) {
-    }
+    }.fold(
+        onSuccess = { onOpened() },
+        onFailure = { onNotOpened() }
+    )
 }
 
 /**

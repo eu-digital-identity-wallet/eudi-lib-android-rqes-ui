@@ -55,6 +55,7 @@ enum class LocalizableKey {
     GenericErrorDocumentMultipleNotSupported,
     GenericErrorQtspNotFound,
     GenericErrorCertificatesNotFound,
+    UnableToOpenBrowser,
     Certificate;
 
     companion object {
@@ -94,6 +95,7 @@ enum class LocalizableKey {
             GenericErrorDocumentMultipleNotSupported -> "Currently, multiple documents are not supported"
             GenericErrorQtspNotFound -> "No selected QTSP found"
             GenericErrorCertificatesNotFound -> "No certificates found"
+            UnableToOpenBrowser -> "Unable to open browser"
             SigningCertificate -> "Signing certificate"
             SigningCertificates -> "Signing certificates"
             SelectSigningCertificateSubtitle -> "Select a digital certificate to sign your document"

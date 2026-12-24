@@ -35,8 +35,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -49,6 +54,9 @@ import javax.xml.parsers.DocumentBuilderFactory
 class TestEudiRQESContainer {
 
     private lateinit var activityController: ActivityController<EudiRQESContainer>
+
+    private val onOpened: () -> Unit = mock()
+    private val onNotOpened: () -> Unit = mock()
 
     private val sessionData = EudiRQESUi.SessionData(
         file = null,
@@ -149,25 +157,60 @@ class TestEudiRQESContainer {
         val context: Context = activityController.get()
 
         // When
-        context.openUrl(Uri.parse(mockedUri))
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
 
         // Then
         val intent = shadowOf(activityController.get()).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(mockedUri, intent.dataString)
+        verify(onOpened, times(1)).invoke()
+        verify(onNotOpened, never()).invoke()
     }
 
     @Test
-    fun `Given a session that was reset, When openUrl is called, Then the browser stays closed`() {
+    fun `Given a session that was reset, When openUrl is called, Then nothing happens`() {
         // Given
         val context: Context = activityController.get()
         EudiRQESUi.reset()
 
         // When
-        context.openUrl(Uri.parse(mockedUri))
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
 
         // Then
         assertNull(shadowOf(activityController.get()).nextStartedActivity)
+        verify(onOpened, never()).invoke()
+        verify(onNotOpened, never()).invoke()
+    }
+
+    @Test
+    fun `Given a device without a browser, When openUrl is called, Then it says so`() {
+        // Given
+        val context: Context = activityController.get()
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+
+        // When
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
+
+        // Then
+        verify(onOpened, never()).invoke()
+        verify(onNotOpened, times(1)).invoke()
+    }
+
+    @Test
+    fun `Given the SDK closes after the first tap, When openUrl is called twice, Then the browser opens once`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        repeat(2) {
+            context.openUrl(Uri.parse(mockedUri), onOpened = { context.pause() }, onNotOpened)
+        }
+
+        // Then
+        val shadowActivity = shadowOf(activityController.get())
+        assertEquals(mockedUri, shadowActivity.nextStartedActivity.dataString)
+        assertNull(shadowActivity.nextStartedActivity)
+        verify(onNotOpened, never()).invoke()
     }
     //endregion
 

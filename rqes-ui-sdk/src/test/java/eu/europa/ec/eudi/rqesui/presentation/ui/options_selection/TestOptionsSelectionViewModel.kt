@@ -48,6 +48,7 @@ import eu.europa.ec.eudi.rqesui.presentation.ui.component.AppIcons
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.BottomSheetTextData
 import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationUrl
+import eu.europa.ec.eudi.rqesui.util.mockedBrowserErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedCertificateName
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedFetchCertificatesFailureMessage
@@ -1298,7 +1299,6 @@ class TestOptionsSelectionViewModel {
     // rqesService object as argument.
     // Case 3 Expected Result:
     // 1. The service authorization URL should be fetched, triggering Effect.OpenUrl with the authorization Uri.
-    // 2. The SDK pauses, which keeps the session.
     @Test
     fun `Given Case 3, When setEvent for FetchServiceAuthorizationUrl is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -1316,7 +1316,6 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertTrue(awaitItem() is Effect.OpenUrl)
-                assertEquals(Effect.Navigation.Pause, awaitItem())
             }
         }
 
@@ -1490,9 +1489,9 @@ class TestOptionsSelectionViewModel {
     // Case 1
     // The function `setEvent` is tested to ensure that when the event `Event.BottomBarButtonPressed` is triggered
     // Case 1 Expected Result:
-    // 1. The given uri should be opened and the SDK should pause, which keeps the session
+    // 1. The given uri should be opened
     @Test
-    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened and the SDK pauses`() =
+    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened`() =
         coroutineRule.runTest {
             // When
             viewModel.setEvent(
@@ -1502,7 +1501,57 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertEquals(Effect.OpenUrl(mockedUri.toUriOrEmpty()), awaitItem())
-                assertEquals(Effect.Navigation.Pause, awaitItem())
+            }
+        }
+
+    @Test
+    fun `Given the browser cannot open, When its event arrives, Then the user stays and can try again`() =
+        coroutineRule.runTest {
+            // Given
+            val uri = mockedUri.toUriOrEmpty()
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.getLocalizedString(LocalizableKey.UnableToOpenBrowser))
+                .thenReturn(mockedBrowserErrorMessage)
+
+            viewModel.effect.runFlowTest {
+                // When
+                viewModel.setEvent(Event.UrlNotOpened(uri = uri))
+
+                // Then
+                expectNoEvents()
+                val error = viewModel.viewState.value.error
+                assertEquals(mockedGenericErrorTitle, error?.errorTitle)
+                assertEquals(mockedBrowserErrorMessage, error?.errorSubTitle)
+
+                // When
+                error?.onRetry?.invoke()
+
+                // Then
+                assertEquals(Effect.OpenUrl(uri), awaitItem())
+                assertNull(viewModel.viewState.value.error)
+            }
+        }
+
+    @Test
+    fun `Given the browser could not open, When the user cancels, Then the user stays on the screen`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.getLocalizedString(LocalizableKey.UnableToOpenBrowser))
+                .thenReturn(mockedBrowserErrorMessage)
+
+            viewModel.effect.runFlowTest {
+                viewModel.setEvent(Event.UrlNotOpened(uri = mockedUri.toUriOrEmpty()))
+
+                val error = viewModel.viewState.value.error
+                assertNotNull(error)
+
+                // When
+                error.onCancel()
+
+                // Then
+                assertNull(viewModel.viewState.value.error)
+                expectNoEvents()
             }
         }
 
