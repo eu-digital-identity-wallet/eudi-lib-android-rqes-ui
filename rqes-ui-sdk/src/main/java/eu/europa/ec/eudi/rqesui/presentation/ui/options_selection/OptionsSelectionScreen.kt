@@ -63,13 +63,13 @@ import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.ButtonType
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.DialogBottomSheet
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.WrapModalBottomSheet
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.WrapStickyBottomBar
+import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.hide
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.rememberWrapModalBottomSheetState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,7 +118,6 @@ internal fun OptionsSelectionScreen(
                 when (navigationEffect) {
                     is Effect.Navigation.SwitchScreen -> navController.navigate(navigationEffect.screenRoute)
                     is Effect.Navigation.Finish -> context.finish()
-                    is Effect.Navigation.Pause -> context.pause()
                 }
             },
             paddingValues = paddingValues,
@@ -220,12 +219,8 @@ private fun Content(
                 is Effect.Navigation -> onNavigationRequested(effect)
 
                 is Effect.CloseBottomSheet -> {
-                    coroutineScope.launch {
-                        modalBottomSheetState.hide()
-                    }.invokeOnCompletion {
-                        if (!modalBottomSheetState.isVisible) {
-                            onEventSend(Event.BottomSheet.UpdateBottomSheetState(isOpen = false))
-                        }
+                    modalBottomSheetState.hide(coroutineScope) {
+                        onEventSend(Event.BottomSheet.UpdateBottomSheetState(isOpen = false))
                     }
                 }
 
@@ -234,7 +229,11 @@ private fun Content(
                 }
 
                 is Effect.OpenUrl -> {
-                    context.openUrl(uri = effect.uri)
+                    context.openUrl(
+                        uri = effect.uri,
+                        onOpened = { context.pause(authorizationUrl = effect.uri) },
+                        onNotOpened = { onEventSend(Event.UrlNotOpened(uri = effect.uri)) }
+                    )
                 }
 
                 is Effect.OnSelectedQtspUpdated -> {

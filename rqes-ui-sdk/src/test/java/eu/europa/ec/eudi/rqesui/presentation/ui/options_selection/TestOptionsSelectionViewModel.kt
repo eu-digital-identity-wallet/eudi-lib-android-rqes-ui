@@ -48,6 +48,7 @@ import eu.europa.ec.eudi.rqesui.presentation.ui.component.AppIcons
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.BottomSheetTextData
 import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationUrl
+import eu.europa.ec.eudi.rqesui.util.mockedBrowserErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedCertificateName
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
 import eu.europa.ec.eudi.rqesui.util.mockedFetchCertificatesFailureMessage
@@ -59,6 +60,8 @@ import eu.europa.ec.eudi.rqesui.util.mockedSerializedConfig
 import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runFlowTest
 import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +73,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -808,6 +812,73 @@ class TestOptionsSelectionViewModel {
             }
         }
 
+    /**
+     * 1. The user taps "Done" twice before the sheet has closed.
+     *
+     * Expected result:
+     * The service is set once, so the browser opens with its own authorization.
+     */
+    @Test
+    fun `Given a selected service, When Done is pressed twice, Then the service is updated once`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(optionsSelectionInteractor.updateQtspUserSelection(qtspData)).thenReturn(
+                EudiRqesSetSelectedQtspPartialState.Success(service = rqesService)
+            )
+
+            // When
+            repeat(2) {
+                viewModel.setEvent(Event.BottomSheet.QtspSelectedOnDoneButtonPressed(qtspData))
+            }
+
+            // Then
+            viewModel.effect.runFlowTest {
+                assertEquals(Effect.CloseBottomSheet, awaitItem())
+                assertEquals(Effect.OnSelectedQtspUpdated(service = rqesService), awaitItem())
+                assertEquals(Effect.CloseBottomSheet, awaitItem())
+                expectNoEvents()
+            }
+            verify(optionsSelectionInteractor).updateQtspUserSelection(qtspData)
+        }
+
+    /**
+     * 1. The user taps "Done" twice before the sheet has closed.
+     *
+     * Expected result:
+     * One authorization is requested, so the document is prepared once.
+     */
+    @Test
+    fun `Given a selected certificate, When Done is pressed twice, Then one authorization is requested`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(optionsSelectionInteractor.authorizeServiceAndFetchCertificates()).thenReturn(
+                OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Success(
+                    certificates = listOf(certificateData)
+                )
+            )
+            viewModel.setEvent(Event.AuthorizeServiceAndFetchCertificates)
+            val requests = MutableStateFlow(0)
+            whenever(optionsSelectionInteractor.getCredentialAuthorizationUrl(certificateData))
+                .doSuspendableAnswer {
+                    requests.value++
+                    awaitCancellation()
+                }
+
+            // When
+            repeat(2) {
+                viewModel.setEvent(
+                    Event.BottomSheet.CertificateSelectedOnDoneButtonPressed(certificateData)
+                )
+            }
+
+            // Then
+            assertEquals(1, requests.value)
+            viewModel.effect.runFlowTest {
+                repeat(2) { assertEquals(Effect.CloseBottomSheet, awaitItem()) }
+                expectNoEvents()
+            }
+        }
+
     // Case 5
     // Function setEvent() is called with Event.BottomSheet.QtspIndexSelectedOnRadioButtonPressed and
     // a specific index is selected in the QTSP selection bottom sheet
@@ -1298,7 +1369,6 @@ class TestOptionsSelectionViewModel {
     // rqesService object as argument.
     // Case 3 Expected Result:
     // 1. The service authorization URL should be fetched, triggering Effect.OpenUrl with the authorization Uri.
-    // 2. The SDK pauses, which keeps the session.
     @Test
     fun `Given Case 3, When setEvent for FetchServiceAuthorizationUrl is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -1316,7 +1386,6 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertTrue(awaitItem() is Effect.OpenUrl)
-                assertEquals(Effect.Navigation.Pause, awaitItem())
             }
         }
 
@@ -1490,9 +1559,9 @@ class TestOptionsSelectionViewModel {
     // Case 1
     // The function `setEvent` is tested to ensure that when the event `Event.BottomBarButtonPressed` is triggered
     // Case 1 Expected Result:
-    // 1. The given uri should be opened and the SDK should pause, which keeps the session
+    // 1. The given uri should be opened
     @Test
-    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened and the SDK pauses`() =
+    fun `Given a BottomBarButtonPressed event with a uri, When setEvent is called, Then the uri is opened`() =
         coroutineRule.runTest {
             // When
             viewModel.setEvent(
@@ -1502,7 +1571,57 @@ class TestOptionsSelectionViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertEquals(Effect.OpenUrl(mockedUri.toUriOrEmpty()), awaitItem())
-                assertEquals(Effect.Navigation.Pause, awaitItem())
+            }
+        }
+
+    @Test
+    fun `Given the browser cannot open, When its event arrives, Then the user stays and can try again`() =
+        coroutineRule.runTest {
+            // Given
+            val uri = mockedUri.toUriOrEmpty()
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.getLocalizedString(LocalizableKey.UnableToOpenBrowser))
+                .thenReturn(mockedBrowserErrorMessage)
+
+            viewModel.effect.runFlowTest {
+                // When
+                viewModel.setEvent(Event.UrlNotOpened(uri = uri))
+
+                // Then
+                expectNoEvents()
+                val error = viewModel.viewState.value.error
+                assertEquals(mockedGenericErrorTitle, error?.errorTitle)
+                assertEquals(mockedBrowserErrorMessage, error?.errorSubTitle)
+
+                // When
+                error?.onRetry?.invoke()
+
+                // Then
+                assertEquals(Effect.OpenUrl(uri), awaitItem())
+                assertNull(viewModel.viewState.value.error)
+            }
+        }
+
+    @Test
+    fun `Given the browser could not open, When the user cancels, Then the user stays on the screen`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.getLocalizedString(LocalizableKey.UnableToOpenBrowser))
+                .thenReturn(mockedBrowserErrorMessage)
+
+            viewModel.effect.runFlowTest {
+                viewModel.setEvent(Event.UrlNotOpened(uri = mockedUri.toUriOrEmpty()))
+
+                val error = viewModel.viewState.value.error
+                assertNotNull(error)
+
+                // When
+                error.onCancel()
+
+                // Then
+                assertNull(viewModel.viewState.value.error)
+                expectNoEvents()
             }
         }
 

@@ -22,6 +22,7 @@ import android.content.Intent
 import android.net.Uri
 import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
 import eu.europa.ec.eudi.rqesui.presentation.extension.finish
+import eu.europa.ec.eudi.rqesui.presentation.extension.openIntentChooser
 import eu.europa.ec.eudi.rqesui.presentation.extension.openUrl
 import eu.europa.ec.eudi.rqesui.presentation.extension.pause
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
@@ -35,8 +36,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -49,6 +55,9 @@ import javax.xml.parsers.DocumentBuilderFactory
 class TestEudiRQESContainer {
 
     private lateinit var activityController: ActivityController<EudiRQESContainer>
+
+    private val onOpened: () -> Unit = mock()
+    private val onNotOpened: () -> Unit = mock()
 
     private val sessionData = EudiRQESUi.SessionData(
         file = null,
@@ -104,6 +113,23 @@ class TestEudiRQESContainer {
     }
     //endregion
 
+    //region onNewIntent
+    @Test
+    fun `Given an open screen, When the host starts another signing, Then a new screen shows it`() {
+        // Given
+        val intent = Intent(activityController.get(), EudiRQESContainer::class.java)
+
+        // When
+        activityController.newIntent(intent)
+
+        // Then
+        val activity = activityController.get()
+        assertTrue(activity.isFinishing)
+        assertEquals(intent, shadowOf(activity).nextStartedActivity)
+        assertTrue(EudiRQESUi.isSessionOpen())
+    }
+    //endregion
+
     //region finish and pause
     @Test
     fun `Given a session, When finish is called, Then the session is over`() {
@@ -124,11 +150,14 @@ class TestEudiRQESContainer {
         val context: Context = activityController.get()
 
         // When
-        context.pause()
+        context.pause(Uri.parse("$mockedUri?state=$mockedAuthorizationState"))
 
         // Then
         assertTrue(activityController.get().isFinishing)
-        assertEquals(sessionData, EudiRQESUi.getSessionData())
+        assertEquals(
+            sessionData.copy(expectedState = mockedAuthorizationState),
+            EudiRQESUi.getSessionData()
+        )
 
         // When
         EudiRQESUi.resume(
@@ -149,25 +178,93 @@ class TestEudiRQESContainer {
         val context: Context = activityController.get()
 
         // When
-        context.openUrl(Uri.parse(mockedUri))
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
 
         // Then
         val intent = shadowOf(activityController.get()).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(mockedUri, intent.dataString)
+        verify(onOpened, times(1)).invoke()
+        verify(onNotOpened, never()).invoke()
     }
 
     @Test
-    fun `Given a session that was reset, When openUrl is called, Then the browser stays closed`() {
+    fun `Given a session that was reset, When openUrl is called, Then nothing happens`() {
         // Given
         val context: Context = activityController.get()
         EudiRQESUi.reset()
 
         // When
-        context.openUrl(Uri.parse(mockedUri))
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
 
         // Then
         assertNull(shadowOf(activityController.get()).nextStartedActivity)
+        verify(onOpened, never()).invoke()
+        verify(onNotOpened, never()).invoke()
+    }
+
+    @Test
+    fun `Given a device without a browser, When openUrl is called, Then it says so`() {
+        // Given
+        val context: Context = activityController.get()
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+
+        // When
+        context.openUrl(Uri.parse(mockedUri), onOpened, onNotOpened)
+
+        // Then
+        verify(onOpened, never()).invoke()
+        verify(onNotOpened, times(1)).invoke()
+    }
+
+    @Test
+    fun `Given the SDK closes after the first tap, When openUrl is called twice, Then the browser opens once`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        repeat(2) {
+            context.openUrl(
+                uri = Uri.parse(mockedUri),
+                onOpened = { context.pause(Uri.parse(mockedUri)) },
+                onNotOpened = onNotOpened
+            )
+        }
+
+        // Then
+        val shadowActivity = shadowOf(activityController.get())
+        assertEquals(mockedUri, shadowActivity.nextStartedActivity.dataString)
+        assertNull(shadowActivity.nextStartedActivity)
+        verify(onNotOpened, never()).invoke()
+    }
+    //endregion
+
+    //region openIntentChooser
+    @Test
+    fun `Given a document to share, When openIntentChooser is called, Then the share sheet opens`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.openIntentChooser(Intent(Intent.ACTION_SEND), mockedUri, onNotOpened)
+
+        // Then
+        val intent = shadowOf(activityController.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, intent.action)
+        verify(onNotOpened, never()).invoke()
+    }
+
+    @Test
+    fun `Given the share sheet cannot open, When openIntentChooser is called, Then it says so`() {
+        // Given
+        val context: Context = activityController.get()
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+
+        // When
+        context.openIntentChooser(Intent(Intent.ACTION_SEND), mockedUri, onNotOpened)
+
+        // Then
+        verify(onNotOpened, times(1)).invoke()
     }
     //endregion
 

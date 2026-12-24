@@ -33,6 +33,10 @@ internal interface LogController {
     fun i(message: () -> String)
 }
 
+/**
+ * Timber belongs to the whole app. A tree that the host has planted already prints the lines of the
+ * SDK, so the SDK plants its own only if there is none. A second one would print each line twice.
+ */
 internal class LogControllerImpl(
     private val config: EudiRQESUiConfig
 ) : LogController {
@@ -42,7 +46,7 @@ internal class LogControllerImpl(
     }
 
     init {
-        if (config.printLogs) {
+        if (config.printLogs && Timber.treeCount == 0) {
             Timber.plant(DebugTree())
         }
     }

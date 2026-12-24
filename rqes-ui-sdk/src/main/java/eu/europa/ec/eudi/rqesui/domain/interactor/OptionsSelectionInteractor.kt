@@ -99,9 +99,14 @@ internal class OptionsSelectionInteractorImpl(
     }
 
     override suspend fun authorizeServiceAndFetchCertificates(): OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState {
+        return eudiRqesController.runInSession { authorizeServiceAndGetCertificates() }
+    }
+
+    private suspend fun authorizeServiceAndGetCertificates():
+            OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState {
         return withContext(dispatcher) {
             runCatching {
-                when (val authorizeServiceResponse = eudiRqesController.authorizeService()) {
+                when (val authorizeServiceResponse = authorizeService()) {
                     is EudiRqesAuthorizeServicePartialState.Failure -> {
                         return@runCatching OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Failure(
                             error = authorizeServiceResponse.error
@@ -120,7 +125,6 @@ internal class OptionsSelectionInteractorImpl(
                             }
 
                             is EudiRqesGetCertificatesPartialState.Success -> {
-                                eudiRqesController.setAuthorizedService(authorizedService = authorizeServiceResponse.authorizedService)
                                 return@runCatching OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Success(
                                     certificates = getCertificatesResponse.certificates
                                 )
@@ -203,4 +207,13 @@ internal class OptionsSelectionInteractorImpl(
             )
         }
     }
+
+    /**
+     * Returns the authorization that the session already has, because the code of a redirect works
+     * only once. The step can run again when the SDK shows its screen again.
+     */
+    private suspend fun authorizeService(): EudiRqesAuthorizeServicePartialState =
+        eudiRqesController.getAuthorizedService()?.let { authorizedService ->
+            EudiRqesAuthorizeServicePartialState.Success(authorizedService = authorizedService)
+        } ?: eudiRqesController.authorizeService()
 }

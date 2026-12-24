@@ -71,6 +71,16 @@ internal class EudiRQESContainer : ComponentActivity() {
         }
     }
 
+    /**
+     * Shows the current step of the session in a new screen. The host has started another signing,
+     * or has resumed this one, while the screen of an earlier step was still open.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        finish()
+        startActivity(intent)
+    }
+
     @OptIn(KoinExperimentalAPI::class)
     @Composable
     private fun Content(

@@ -38,11 +38,15 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import eu.europa.ec.eudi.rqesui.infrastructure.theme.values.divider
@@ -58,6 +62,8 @@ import eu.europa.ec.eudi.rqesui.presentation.ui.component.utils.SPACING_LARGE
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.utils.SPACING_MEDIUM
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.utils.SPACING_SMALL
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.utils.VSpacer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 private val defaultBottomSheetPadding: PaddingValues = PaddingValues(
     all = SPACING_LARGE.dp
@@ -81,6 +87,21 @@ internal fun rememberWrapModalBottomSheetState(): SheetState = rememberBottomShe
     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
 )
 
+/**
+ * Closes the sheet with its animation. A touch interrupts that animation and would bring the sheet
+ * back, so [onHidden] is called in that case too.
+ *
+ * @param onHidden Removes the sheet from the screen.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun SheetState.hide(coroutineScope: CoroutineScope, onHidden: () -> Unit) {
+    coroutineScope.launch { hide() }.invokeOnCompletion { onHidden() }
+}
+
+/**
+ * A sheet that is opened. It is shown in full also when the animation that closed it before was
+ * interrupted, because the [sheetState] then still says that the sheet is open.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WrapModalBottomSheet(
@@ -99,12 +120,15 @@ internal fun WrapModalBottomSheet(
         dragHandle = dragHandle,
         content = sheetContent,
     )
+    if (sheetState.hasExpandedState) {
+        LaunchedEffect(sheetState) { sheetState.show() }
+    }
 }
 
 @Composable
 internal fun GenericBaseSheetContent(
     title: String,
-    bodyContent: @Composable () -> Unit,
+    bodyContent: @Composable ColumnScope.() -> Unit,
     buttonsContent: (@Composable () -> Unit)? = null
 ) {
     Column(
@@ -214,7 +238,9 @@ internal fun <T : ViewEvent> BottomSheetWithOptionsList(
                     VSpacer.Medium()
 
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
                         verticalArrangement = Arrangement.Top,
                         horizontalAlignment = Alignment.Start
                     ) {
@@ -304,7 +330,10 @@ private fun <T : ViewEvent> OptionListItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(SIZE_SMALL.dp))
             .background(bottomSheetDefaultBackgroundColor)
-            .throttledClickable {
+            .semantics {
+                item.radioButtonSelected?.let { selected = it }
+            }
+            .throttledClickable(role = item.radioButtonSelected?.let { Role.RadioButton }) {
                 onIndexSelected()
             }
             .padding(

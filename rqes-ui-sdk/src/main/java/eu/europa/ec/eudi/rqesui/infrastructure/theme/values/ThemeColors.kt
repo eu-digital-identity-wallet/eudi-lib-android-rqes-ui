@@ -92,7 +92,6 @@ internal class ThemeColors {
         internal const val EudiRQESUi_theme_light_success: Long = 0xFF2C7E0A
         internal const val EudiRQESUi_theme_light_warning: Long = 0xFFF39626
         internal const val EudiRQESUi_theme_light_divider: Long = 0xFFD9D9D9
-        internal const val EudiRQESUi_theme_light_pageFooter: Long = 0xFFA9A9A9
 
         // Dark theme base colors palette.
         private const val EudiRQESUi_theme_dark_primary: Long = 0xFFB4C5FF
@@ -152,7 +151,6 @@ internal class ThemeColors {
         internal const val EudiRQESUi_theme_dark_success: Long = 0xFF93D875
         internal const val EudiRQESUi_theme_dark_warning: Long = 0xFFFFB689
         internal const val EudiRQESUi_theme_dark_divider: Long = 0xFFD9D9D9
-        internal const val EudiRQESUi_theme_dark_pageFooter: Long = 0xFFA9A9A9
 
         internal const val EudiRQESUi_theme_light_background_preview: Long =
             EudiRQESUi_theme_light_surface
@@ -303,11 +301,4 @@ internal val ColorScheme.divider: Color
         Color(ThemeColors.EudiRQESUi_theme_dark_divider)
     } else {
         Color(ThemeColors.EudiRQESUi_theme_light_divider)
-    }
-
-internal val ColorScheme.pageFooter: Color
-    @Composable get() = if (isSystemInDarkTheme()) {
-        Color(ThemeColors.EudiRQESUi_theme_dark_pageFooter)
-    } else {
-        Color(ThemeColors.EudiRQESUi_theme_light_pageFooter)
     }

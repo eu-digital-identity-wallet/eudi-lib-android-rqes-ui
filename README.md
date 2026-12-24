@@ -126,7 +126,7 @@ Implement `EudiRQESUiConfig` to supply runtime configuration to the SDK.
 | `documentRetrievalConfig` | Yes      | —                                  | Certificate-trust policy for resolving remote documents (required even for local-only flows). |
 | `translations`            | No       | English defaults built into the SDK | Override or extend localized strings.                                  |
 | `themeManager`            | No       | Built-in light/dark theme          | Customize colors and typography (see [Theming](#theming-and-rebranding)). |
-| `printLogs`               | No       | `false`                            | Enable Timber debug logging.                                           |
+| `printLogs`               | No       | `false`                            | Print logs with Timber. If your app has planted trees, only those get the logs. |
 | `signingLogger`           | No       | `null`                             | Receive signing results (see [Optional signing logs](#optional-signing-logs)). |
 
 Example (mirrors the [`:test-app`](test-app/) reference implementation):
@@ -144,8 +144,8 @@ class RQESConfigImpl(val context: Context) : EudiRQESUiConfig {
                 // Timestamp Authority URL. Used only by a conformanceLevel with a timestamp.
                 tsaUrl = "https://timestamp.sectigo.com/qualified",
                 // OAuth2 client credentials issued by the QTSP. These are public demo values.
-                clientId = "wallet-client-tester",
-                clientSecret = "somesecrettester2",
+                clientId = "wallet-client",
+                clientSecret = "somesecret2",
                 // Deep link the QTSP redirects to after authorization.
                 // Must match your app's intent filter (see section 3).
                 authFlowRedirectionURI = URI.create("rqes://oauth/callback"),
@@ -368,14 +368,24 @@ return from OAuth will not work:
 - An **`onNewIntent` override** that extracts the `code` and `state` query
   parameters from the OAuth callback and, when both are present, forwards them to
   `EudiRQESUi.resume(...)`. Pass the `state` exactly as received: the SDK checks it
-  against the state of the authorization request, and shows its error screen if it
-  does not match. A signing has two such redirects, one for the service authorization
-  and one for the credential authorization, each with its own `state`: forward each
-  callback as it arrives and do not keep a state from an earlier one.
+  against the state of the authorization request. A signing has two such redirects, one
+  for the service authorization and one for the credential authorization, each with its
+  own `state`: forward each callback as it arrives and do not keep a state from an
+  earlier one.
 
-Any app or web page can open the callback link, and Android can close your app while the
-user is in the browser. `resume` then has no signing session and throws `EudiRQESUiError`,
-so catch it and tell the user to start the signing again.
+Any app or web page can open the callback link. The SDK continues only with the callback it
+waits for. While the user is in the browser, a callback with another `state` changes nothing.
+When no authorization is open, `resume` shows the current step of the signing again, because
+the link has brought your Activity in front of the SDK. A signing that has already started goes
+on meanwhile.
+
+If the user declines at the signing service, the link carries an `error` and no `code`. Do not
+forward it. The signing stays open: show it again with `showOpenSession`, or end it with `reset()`
+(see [Ending a session](#6-ending-a-session)).
+
+Without a signing session, for example because Android has closed your app while the user was
+in the browser, `resume` throws `EudiRQESUiError`, so catch it and tell the user to start the
+signing again.
 
 ```kotlin
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
@@ -458,6 +468,22 @@ EudiRQESUi.reset()
 This closes the SDK's screen, forgets the authorization with the QTSP and deletes the SDK's copies
 of the documents. A session also stays open while the user is in the browser, or if your app closes
 the SDK's screen in another way, so call `reset()` if the signing must not continue.
+
+Android closes the SDK's screen when the user leaves your app during a signing and comes back
+through its launcher icon, because your Activity is `singleTask`. To show the current step again,
+call `showOpenSession` when that intent arrives. It returns `false` if no signing is open. If your
+app has a lock of its own, call it only after the user has unlocked your app, because the SDK opens
+its screen in front of yours. In the Activity of [section 4](#4-host-activity-setup):
+
+```kotlin
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    checkIntent(intent)
+    if (intent.action == Intent.ACTION_MAIN) {
+        EudiRQESUi.showOpenSession(context = this)
+    }
+}
+```
 
 The SDK keeps its copies in the cache of your app and deletes them when the session ends. A signed
 document that the user has shared stays, because the app that receives it may read it later.
@@ -578,6 +604,7 @@ that can throw it are annotated with `@Throws(EudiRQESUiError::class)`:
 - `EudiRQESUi.resume(...)` — thrown if there is no signing session (`initiate(...)` was
   not called, the session has ended, or Android closed your app in the meantime), or if
   the supplied `context` is not an Activity.
+- `EudiRQESUi.showOpenSession(...)` — thrown if the supplied `context` is not an Activity.
 
 Failures that happen *inside* the SDK's UI (network errors during OAuth,
 certificate listing, signing, etc.) are surfaced on the in-SDK error screen and

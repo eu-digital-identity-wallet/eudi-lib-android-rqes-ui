@@ -87,6 +87,8 @@ internal sealed class Event : ViewEvent {
     data object AuthorizeServiceAndFetchCertificates : Event()
     data class FetchServiceAuthorizationUrl(val service: RQESService) : Event()
 
+    data class UrlNotOpened(val uri: Uri) : Event()
+
     sealed class BottomSheet : Event() {
         data class UpdateBottomSheetState(val isOpen: Boolean) : BottomSheet()
 
@@ -111,7 +113,6 @@ internal sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
         data class SwitchScreen(val screenRoute: String) : Navigation()
         data object Finish : Navigation()
-        data object Pause : Navigation()
     }
 
     data object ShowBottomSheet : Effect()
@@ -212,12 +213,34 @@ internal class OptionsSelectionViewModel(
 
             is Event.BottomBarButtonPressed -> {
                 setEffect { Effect.OpenUrl(uri = event.uri) }
-                setEffect { Effect.Navigation.Pause }
+            }
+
+            is Event.UrlNotOpened -> {
+                setState {
+                    copy(
+                        error = ContentErrorConfig(
+                            errorTitle = resourceProvider.genericErrorTitle(),
+                            onRetry = {
+                                setEvent(Event.DismissError)
+                                setEffect { Effect.OpenUrl(uri = event.uri) }
+                            },
+                            errorSubTitle = resourceProvider.getLocalizedString(
+                                LocalizableKey.UnableToOpenBrowser
+                            ),
+                            onCancel = {
+                                setEvent(Event.DismissError)
+                            }
+                        )
+                    )
+                }
             }
 
             is Event.BottomSheet.QtspSelectedOnDoneButtonPressed -> {
-                val response = optionsSelectionInteractor.updateQtspUserSelection(event.qtspData)
                 hideBottomSheet()
+                if (viewState.value.isLoading) {
+                    return
+                }
+                val response = optionsSelectionInteractor.updateQtspUserSelection(event.qtspData)
                 when (response) {
                     is EudiRqesSetSelectedQtspPartialState.Failure -> {
                         setState {
@@ -282,6 +305,9 @@ internal class OptionsSelectionViewModel(
 
             is Event.BottomSheet.CertificateSelectedOnDoneButtonPressed -> {
                 hideBottomSheet()
+                if (viewState.value.isLoading) {
+                    return
+                }
                 with(viewState.value) {
                     if (certificateDataList.isNotEmpty() && selectedCertificateIndex >= 0) {
                         getCertificateAuthorizationUrl(
@@ -428,6 +454,7 @@ internal class OptionsSelectionViewModel(
     ) {
         setState {
             copy(
+                isLoading = true,
                 qtspServiceSelectionItem = qtspServiceSelectionItem?.copy(
                     overlineText = resourceProvider.getLocalizedString(
                         LocalizableKey.SigningService
@@ -562,7 +589,6 @@ internal class OptionsSelectionViewModel(
                         copy(isLoading = false)
                     }
                     setEffect { Effect.OpenUrl(uri = response.authorizationUrl) }
-                    setEffect { Effect.Navigation.Pause }
                 }
             }
         }

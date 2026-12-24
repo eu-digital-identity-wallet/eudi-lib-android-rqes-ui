@@ -73,6 +73,9 @@ internal sealed class Event : ViewEvent {
     data class ViewDocumentItemPressed(val documentData: DocumentData) : Event()
     data object BottomBarButtonPressed : Event()
 
+    data class RedirectUrlNotOpened(val url: Uri) : Event()
+    data class ShareNotOpened(val share: Effect.SharePdf) : Event()
+
     sealed class BottomSheet : Event() {
         data class UpdateBottomSheetState(val isOpen: Boolean) : BottomSheet()
 
@@ -163,6 +166,28 @@ internal class SuccessViewModel(
                 }
             }
 
+            is Event.RedirectUrlNotOpened -> {
+                showNotOpenedError(
+                    message = resourceProvider.getLocalizedString(
+                        LocalizableKey.UnableToOpenBrowser
+                    ),
+                    retryEffect = Effect.Navigation.OpenRedirectUrl(event.url),
+                    onCancel = {
+                        setEvent(Event.DismissError)
+                        setEffect { Effect.Navigation.Finish }
+                    }
+                )
+            }
+
+            is Event.ShareNotOpened -> {
+                setState { copy(isBottomSheetOpen = false) }
+                showNotOpenedError(
+                    message = resourceProvider.genericErrorMessage(),
+                    retryEffect = event.share,
+                    onCancel = { setEvent(Event.DismissError) }
+                )
+            }
+
             is Event.ViewDocumentItemPressed -> {
                 navigateToViewDocument(event.documentData)
             }
@@ -196,6 +221,29 @@ internal class SuccessViewModel(
                 hideBottomSheet()
                 setEffect { Effect.Navigation.Finish }
             }
+        }
+    }
+
+    /**
+     * Shows that another app could not open, and lets the user try again.
+     */
+    private fun showNotOpenedError(
+        message: String,
+        retryEffect: Effect,
+        onCancel: () -> Unit,
+    ) {
+        setState {
+            copy(
+                error = ContentErrorConfig(
+                    errorTitle = resourceProvider.genericErrorTitle(),
+                    onRetry = {
+                        setEvent(Event.DismissError)
+                        setEffect { retryEffect }
+                    },
+                    errorSubTitle = message,
+                    onCancel = onCancel
+                )
+            )
         }
     }
 

@@ -16,19 +16,13 @@
 
 package eu.europa.ec.eudi.rqesui.presentation.navigation
 
-import android.content.Context
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
 
 internal interface RouterHost {
-    fun getNavController(): NavHostController
-    fun getNavContext(): Context
-    fun isScreenOnBackStackOrForeground(screen: Screen): Boolean
 
     @Composable
     fun StartFlow(
@@ -37,39 +31,23 @@ internal interface RouterHost {
     )
 }
 
+/**
+ * One instance serves every signing session of the process, so it keeps nothing of the activity
+ * that shows the screens.
+ */
 internal class RouterHostImpl : RouterHost {
-
-    private lateinit var navController: NavHostController
-    private lateinit var context: Context
-
-    override fun getNavController(): NavHostController = navController
-    override fun getNavContext(): Context = context
 
     @Composable
     override fun StartFlow(
         startDestination: String,
         builder: NavGraphBuilder.(NavController) -> Unit
     ) {
-        navController = rememberNavController()
-        context = LocalContext.current
+        val navController = rememberNavController()
         NavHost(
             navController = navController,
             startDestination = startDestination
         ) {
             builder(navController)
-        }
-    }
-
-    override fun isScreenOnBackStackOrForeground(screen: Screen): Boolean {
-        val screenRoute = screen.screenRoute
-        try {
-            if (navController.currentDestination?.route == screenRoute) {
-                return true
-            }
-            navController.getBackStackEntry(screenRoute)
-            return true
-        } catch (e: Exception) {
-            return false
         }
     }
 }

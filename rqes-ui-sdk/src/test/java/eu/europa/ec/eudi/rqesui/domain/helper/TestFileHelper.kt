@@ -170,7 +170,7 @@ class TestFileHelper {
      * The FileProvider can only hand out files of the folders that its paths name.
      */
     @Test
-    fun `Given the provider paths, When they are read, Then they name the folders that are shared`() {
+    fun `Given the provider paths, When they are read, Then only the signed documents are shared`() {
         // Given
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/rqes_provider_paths.xml"))
@@ -183,11 +183,8 @@ class TestFileHelper {
 
         // Then
         assertEquals(
-            setOf(
-                FileHelper.getSignedDocumentsFolder(temporaryFolder.root),
-                FileHelper.getDownloadsFolder(temporaryFolder.root)
-            ),
-            folders.toSet()
+            listOf(FileHelper.getSignedDocumentsFolder(temporaryFolder.root)),
+            folders
         )
     }
     //endregion
