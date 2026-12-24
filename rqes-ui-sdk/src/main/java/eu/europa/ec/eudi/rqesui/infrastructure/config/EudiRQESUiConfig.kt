@@ -53,7 +53,7 @@ interface EudiRQESUiConfig {
      *             return mapOf(
      *                 "en" to mapOf(
      *                     LocalizableKey.View to "VIEW",
-     *                     LocalizableKey.SignedBy to "Signed by $ARGUMENTS_SEPARATOR",
+     *                     LocalizableKey.Certificate to "CERTIFICATE $ARGUMENTS_SEPARATOR",
      *                 )
      *             )
      *         }

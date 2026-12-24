@@ -16,14 +16,11 @@
 
 package eu.europa.ec.eudi.rqesui.domain.controller
 
-import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.util.mockedLocalizedText
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mock
@@ -91,25 +88,22 @@ class TestLocalizationController {
     }
 
     // Case 3
-    // When get() is called with a key that does not exist in the translations configuration,
-    // it should throw an `EudiRQESUiError`.
+    // When get() is called and the host has configured no translations at all,
+    // the controller should fall back to the default translation of the key.
     // Case 3 Expected Result:
-    // 1. An exception of type `EudiRQESUiError` should be thrown when attempting to retrieve a missing translation.
-    /**
-     * Any LocalizableKey missing from the translations throws the same way.
-     */
+    // 1. The default translation of the key is returned.
     @Test
-    fun `Given Case 3, When get() is called, Then Case 3 expected result is returned`() {
+    fun `Given Case 3, When get() is called, Then default translation is returned`() {
         // Given
+        val localizableKey = LocalizableKey.SignDocument
         val config = testConfiguration(translations = emptyMap())
         val controller = LocalizationControllerImpl(config)
 
+        // When
+        val result = controller.get(localizableKey)
+
         // Then
-        val exception =
-            assertThrows(EudiRQESUiError::class.java) {
-                controller.get(LocalizableKey.entries.first())
-            }
-        assertTrue(exception is EudiRQESUiError)
+        assertEquals(localizableKey.defaultTranslation(), result)
     }
 
     // Case 4
