@@ -104,7 +104,7 @@ internal fun WrapModalBottomSheet(
 @Composable
 internal fun GenericBaseSheetContent(
     title: String,
-    bodyContent: @Composable () -> Unit,
+    bodyContent: @Composable ColumnScope.() -> Unit,
     buttonsContent: (@Composable () -> Unit)? = null
 ) {
     Column(
@@ -214,7 +214,9 @@ internal fun <T : ViewEvent> BottomSheetWithOptionsList(
                     VSpacer.Medium()
 
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
                         verticalArrangement = Arrangement.Top,
                         horizontalAlignment = Alignment.Start
                     ) {
