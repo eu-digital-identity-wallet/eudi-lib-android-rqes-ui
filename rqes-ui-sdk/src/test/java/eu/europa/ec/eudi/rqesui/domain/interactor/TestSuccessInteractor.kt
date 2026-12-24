@@ -40,7 +40,11 @@ import eu.europa.ec.eudi.rqesui.util.mockedExceptionWithNoMessage
 import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorTitle
 import eu.europa.ec.eudi.rqesui.util.mockedPlainFailureMessage
+import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,6 +54,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -104,6 +111,11 @@ class TestSuccessInteractor {
         whenever(resourceProvider.provideContext()).thenReturn(context)
         whenever(resourceProvider.genericErrorTitle())
             .thenReturn(mockedGenericErrorTitle)
+        runBlocking {
+            whenever(eudiRqesController.runInSession<Any>(any())).doSuspendableAnswer {
+                it.getArgument<suspend () -> Any>(0).invoke()
+            }
+        }
     }
 
     @After
@@ -420,6 +432,58 @@ class TestSuccessInteractor {
                 mockedGenericErrorMessage,
                 (result as SuccessInteractorSignAndSaveDocumentPartialState.Failure).error.message
             )
+        }
+
+    /**
+     * 1. The document is signed, and the result is on the screen.
+     * 2. A redirect that nobody waits for makes the SDK show this step again.
+     *
+     * Expected result:
+     * The same result is shown. Nothing is signed or sent a second time.
+     */
+    @Test
+    fun `Given a signed document, When signAndSaveDocument is called again, Then the kept result is returned`() =
+        coroutineRule.runTest {
+            // Given
+            val redirectUri = Uri.parse(mockedUri)
+            whenever(eudiRqesController.getSavedDocuments()).thenReturn(
+                EudiRqesSaveSignedDocumentsPartialState.Success(
+                    savedDocuments = mapOf(mockedDocumentName to documentFileUri),
+                    isRemote = true,
+                    redirectUri = redirectUri
+                )
+            )
+
+            // When
+            val result = interactor.signAndSaveDocument(mockedDocumentName)
+
+            // Then
+            assertEquals(
+                SuccessInteractorSignAndSaveDocumentPartialState.Success(
+                    savedDocument = DocumentData(mockedDocumentName, documentFileUri),
+                    isRemote = true,
+                    redirectUri = redirectUri
+                ),
+                result
+            )
+            verify(eudiRqesController, never()).authorizeCredential()
+        }
+
+    @Test
+    fun `Given the session ends, When signAndSaveDocument is called, Then it is cancelled without a result`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(eudiRqesController.runInSession<Any>(any()))
+                .thenThrow(CancellationException(mockedPlainFailureMessage))
+            val results = mutableListOf<SuccessInteractorSignAndSaveDocumentPartialState>()
+
+            // When
+            val signing = launch { results += interactor.signAndSaveDocument(mockedDocumentName) }
+            signing.join()
+
+            // Then
+            assertTrue(signing.isCancelled)
+            assertTrue(results.isEmpty())
         }
     //endregion
 

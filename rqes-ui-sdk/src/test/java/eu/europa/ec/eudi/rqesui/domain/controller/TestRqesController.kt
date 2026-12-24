@@ -65,6 +65,8 @@ import eu.europa.ec.eudi.rqesui.util.mockedTsaUrl
 import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runTest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -722,19 +724,21 @@ class TestRqesController {
         }
     //endregion
 
-    //region setAuthorizedService
-    // Case 1
-    // Expected Result:
-    // 1. The setAuthorizedService on eudiRQESUi should be called exactly once with a rqesServiceAuthorized argument.
+    //region runInSession
     @Test
-    fun `Given Case 1, When setAuthorizedService is called, Then the expected result is returned`() {
-        // When
-        rqesController.setAuthorizedService(rqesServiceAuthorized)
+    fun `Given a step, When runInSession is called, Then the step runs in the session of the SDK`() =
+        coroutineRule.runTest {
+            // Given
+            val step: suspend () -> String = { mockedDocumentName }
+            whenever(eudiRQESUi.runInSession(step)).thenReturn(mockedDocumentName)
 
-        // Then
-        verify(eudiRQESUi, times(1))
-            .setAuthorizedService(rqesServiceAuthorized)
-    }
+            // When
+            val result = rqesController.runInSession(step)
+
+            // Then
+            assertEquals(mockedDocumentName, result)
+            verify(eudiRQESUi).runInSession(step)
+        }
     //endregion
 
     //region authorizeService
@@ -746,6 +750,7 @@ class TestRqesController {
     // Expected Result:
     // 1. The result should be of type `EudiRqesAuthorizeServicePartialState.Success`.
     // 2. The `authorizedService` property in the success state should match `rqesServiceAuthorized`.
+    // 3. The authorization is kept for the session that it was requested in.
     @Test
     fun `Given Case 1, When authorizeService is called, Then the expected result is returned`() =
         coroutineRule.runTest {
@@ -767,6 +772,7 @@ class TestRqesController {
                 rqesServiceAuthorized,
                 (result as EudiRqesAuthorizeServicePartialState.Success).authorizedService,
             )
+            verify(eudiRQESUi).setAuthorizedService(sessionData, rqesServiceAuthorized)
         }
 
     // Case 2
@@ -1479,6 +1485,25 @@ class TestRqesController {
         }
     //endregion
 
+    //region getSavedDocuments
+    @Test
+    fun `Given a signed document in the session, When getSavedDocuments is called, Then it is returned`() {
+        // Given
+        val savedDocuments = EudiRqesSaveSignedDocumentsPartialState.Success(
+            savedDocuments = mapOf(mockedDocumentName to shareableUri),
+            isRemote = false,
+            redirectUri = null
+        )
+        whenever(eudiRQESUi.getSavedDocuments()).thenReturn(savedDocuments)
+
+        // When
+        val result = rqesController.getSavedDocuments()
+
+        // Then
+        assertEquals(savedDocuments, result)
+    }
+    //endregion
+
     //region setSignedDocumentShared
     @Test
     fun `Given a session, When setSignedDocumentShared is called, Then the session keeps the signed document`() {
@@ -1531,6 +1556,7 @@ class TestRqesController {
             val signedFile = File(context.cacheDir, "signed_$mockedDocumentName")
             val nonEmptySignedDocs = newSignedDocuments(mapOf(mockedDocumentName to signedFile))
             whenever(eudiRQESUi.getRemoteResolutionOutcome()).thenReturn(null)
+            mockSessionData()
 
             mockStatic(FileProvider::class.java).use { mocked ->
                 mocked.`when`<Uri> {
@@ -1549,6 +1575,7 @@ class TestRqesController {
                 assertEquals(false, success.isRemote)
                 assertNull(success.redirectUri)
                 assertEquals(mapOf(mockedDocumentName to shareableUri), success.savedDocuments)
+                verify(eudiRQESUi).setSavedDocuments(sessionData, success)
             }
         }
 
@@ -1570,6 +1597,7 @@ class TestRqesController {
             val redirectUri = URI.create(mockedAuthorizationUrl)
             whenever(resolutionOutcome.dispatch(nonEmptySignedDocs))
                 .thenReturn(DispatchOutcome.Accepted(redirectURI = redirectUri))
+            mockSessionData()
 
             mockStatic(FileProvider::class.java).use { mocked ->
                 mocked.`when`<Uri> {
@@ -1587,6 +1615,7 @@ class TestRqesController {
                 val success = result as EudiRqesSaveSignedDocumentsPartialState.Success
                 assertEquals(true, success.isRemote)
                 assertNotNull(success.redirectUri)
+                verify(eudiRQESUi).setSavedDocuments(sessionData, success)
             }
         }
 
@@ -1625,6 +1654,7 @@ class TestRqesController {
                     mockedGenericErrorMessage,
                     (result as EudiRqesSaveSignedDocumentsPartialState.Failure).error.message
                 )
+                verify(eudiRQESUi, never()).setSavedDocuments(any(), any())
             }
         }
 
@@ -1725,6 +1755,75 @@ class TestRqesController {
             (result as EudiRqesGetSelectedQtspPartialState.Failure).error.message
         )
     }
+    //endregion
+
+    //region saveSignedDocuments - ended session
+    /**
+     * 1. The document is signed, and the user cancels before it is saved.
+     * 2. The host has already started the next session.
+     *
+     * Expected result:
+     * The next session does not get the document.
+     */
+    @Test
+    fun `Given the session ends before the document is saved, When saveSignedDocuments is called, Then no session keeps it`() =
+        coroutineRule.runTest {
+            // Given
+            val context = RuntimeEnvironment.getApplication().applicationContext
+            whenever(resourceProvider.provideContext()).thenReturn(context)
+            val signedFile = File(context.cacheDir, "signed_$mockedDocumentName")
+            val signedDocs = newSignedDocuments(mapOf(mockedDocumentName to signedFile))
+            val signing = launch(start = CoroutineStart.LAZY) {
+                rqesController.saveSignedDocuments(mockedDocumentName, signedDocs)
+            }
+            whenever(eudiRQESUi.getSessionData()).thenAnswer {
+                signing.cancel()
+                sessionData
+            }
+
+            mockStatic(FileProvider::class.java).use { mocked ->
+                mocked.`when`<Uri> {
+                    FileProvider.getUriForFile(eq(context), any(), eq(signedFile))
+                }.thenReturn(shareableUri)
+
+                // When
+                signing.join()
+            }
+
+            // Then
+            verify(eudiRQESUi, never()).setSavedDocuments(any(), any())
+        }
+
+    @Test
+    fun `Given the session ends before the document is sent, When saveSignedDocuments is called, Then it is not sent`() =
+        coroutineRule.runTest {
+            // Given
+            val context = RuntimeEnvironment.getApplication().applicationContext
+            whenever(resourceProvider.provideContext()).thenReturn(context)
+            val signedFile = File(context.cacheDir, "signed_$mockedDocumentName")
+            val signedDocs = newSignedDocuments(mapOf(mockedDocumentName to signedFile))
+            mockSessionData()
+            val signing = launch(start = CoroutineStart.LAZY) {
+                rqesController.saveSignedDocuments(mockedDocumentName, signedDocs)
+            }
+            whenever(eudiRQESUi.getRemoteResolutionOutcome()).thenAnswer {
+                signing.cancel()
+                resolutionOutcome
+            }
+
+            mockStatic(FileProvider::class.java).use { mocked ->
+                mocked.`when`<Uri> {
+                    FileProvider.getUriForFile(eq(context), any(), eq(signedFile))
+                }.thenReturn(shareableUri)
+
+                // When
+                signing.join()
+            }
+
+            // Then
+            verify(eudiRQESUi).getRemoteResolutionOutcome()
+            verify(resolutionOutcome, never()).dispatch(any())
+        }
     //endregion
 
     //region saveSignedDocuments - Accepted with null redirectURI

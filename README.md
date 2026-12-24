@@ -368,14 +368,20 @@ return from OAuth will not work:
 - An **`onNewIntent` override** that extracts the `code` and `state` query
   parameters from the OAuth callback and, when both are present, forwards them to
   `EudiRQESUi.resume(...)`. Pass the `state` exactly as received: the SDK checks it
-  against the state of the authorization request, and shows its error screen if it
-  does not match. A signing has two such redirects, one for the service authorization
-  and one for the credential authorization, each with its own `state`: forward each
-  callback as it arrives and do not keep a state from an earlier one.
+  against the state of the authorization request. A signing has two such redirects, one
+  for the service authorization and one for the credential authorization, each with its
+  own `state`: forward each callback as it arrives and do not keep a state from an
+  earlier one.
 
-Any app or web page can open the callback link, and Android can close your app while the
-user is in the browser. `resume` then has no signing session and throws `EudiRQESUiError`,
-so catch it and tell the user to start the signing again.
+Any app or web page can open the callback link. The SDK continues only with the callback it
+waits for. While the user is in the browser, a callback with another `state` changes nothing.
+When no authorization is open, `resume` shows the current step of the signing again, because
+the link has brought your Activity in front of the SDK. A signing that has already started goes
+on meanwhile.
+
+Without a signing session, for example because Android has closed your app while the user was
+in the browser, `resume` throws `EudiRQESUiError`, so catch it and tell the user to start the
+signing again.
 
 ```kotlin
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError

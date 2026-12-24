@@ -47,10 +47,16 @@ import eu.europa.ec.eudi.rqesui.infrastructure.provider.ResourceProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
 internal interface RqesController {
+
+    /**
+     * Runs a [step] that uses the code of a redirect, as [EudiRQESUi.runInSession] describes.
+     */
+    suspend fun <T> runInSession(step: suspend () -> T): T
 
     fun getSelectedFile(): EudiRqesGetSelectedFilePartialState
 
@@ -65,8 +71,6 @@ internal interface RqesController {
     suspend fun getServiceAuthorizationUrl(rqesService: RQESService): EudiRqesGetServiceAuthorizationUrlPartialState
 
     suspend fun authorizeService(): EudiRqesAuthorizeServicePartialState
-
-    fun setAuthorizedService(authorizedService: Authorized)
 
     fun getAuthorizedService(): Authorized?
 
@@ -86,6 +90,8 @@ internal interface RqesController {
         signedDocuments: SignedDocuments,
     ): EudiRqesSaveSignedDocumentsPartialState
 
+    fun getSavedDocuments(): EudiRqesSaveSignedDocumentsPartialState.Success?
+
     fun setSignedDocumentShared()
 }
 
@@ -104,6 +110,10 @@ internal class RqesControllerImpl(
 
     private val genericServiceErrorMsg
         get() = resourceProvider.genericServiceErrorMessage()
+
+    override suspend fun <T> runInSession(step: suspend () -> T): T {
+        return eudiRQESUi.runInSession(step)
+    }
 
     override fun getSelectedFile(): EudiRqesGetSelectedFilePartialState {
         return runCatching {
@@ -328,6 +338,10 @@ internal class RqesControllerImpl(
                         authorizationCode = AuthorizationCode(safeAuthorizationCode),
                         serverState = safeAuthorizationState
                     ).getOrThrow()
+                    eudiRQESUi.setAuthorizedService(
+                        session = sessionData,
+                        authorizedService = authorizedService
+                    )
 
                     EudiRqesAuthorizeServicePartialState.Success(authorizedService = authorizedService)
                 } ?: EudiRqesAuthorizeServicePartialState.Failure(
@@ -347,10 +361,6 @@ internal class RqesControllerImpl(
                 )
             }
         }
-    }
-
-    override fun setAuthorizedService(authorizedService: Authorized) {
-        eudiRQESUi.setAuthorizedService(authorizedService)
     }
 
     override fun getAuthorizedService(): Authorized? {
@@ -514,6 +524,9 @@ internal class RqesControllerImpl(
         return withContext(dispatcher) {
             runCatching {
 
+                val sessionData = eudiRQESUi.getSessionData()
+                ensureActive()
+
                 val savedDocuments: Map<String, Uri> = buildMap {
                     signedDocuments.forEach {
                         put(
@@ -527,13 +540,19 @@ internal class RqesControllerImpl(
 
                 if (savedDocuments.isNotEmpty()) {
                     eudiRQESUi.getRemoteResolutionOutcome()?.let {
+                        ensureActive()
                         when (val outcome = it.dispatch(signedDocuments)) {
                             is DispatchOutcome.Accepted -> {
                                 return@runCatching EudiRqesSaveSignedDocumentsPartialState.Success(
                                     savedDocuments = savedDocuments,
                                     isRemote = true,
                                     redirectUri = outcome.redirectURI?.toString()?.toUri()
-                                )
+                                ).also { result ->
+                                    eudiRQESUi.setSavedDocuments(
+                                        session = sessionData,
+                                        savedDocuments = result
+                                    )
+                                }
                             }
 
                             DispatchOutcome.Rejected -> {
@@ -551,7 +570,12 @@ internal class RqesControllerImpl(
                         savedDocuments = savedDocuments,
                         isRemote = false,
                         redirectUri = null
-                    )
+                    ).also { result ->
+                        eudiRQESUi.setSavedDocuments(
+                            session = sessionData,
+                            savedDocuments = result
+                        )
+                    }
                 } else {
                     EudiRqesSaveSignedDocumentsPartialState.Failure(
                         error = EudiRQESUiError(
@@ -571,6 +595,10 @@ internal class RqesControllerImpl(
                 )
             }
         }
+    }
+
+    override fun getSavedDocuments(): EudiRqesSaveSignedDocumentsPartialState.Success? {
+        return eudiRQESUi.getSavedDocuments()
     }
 
     override fun setSignedDocumentShared() {

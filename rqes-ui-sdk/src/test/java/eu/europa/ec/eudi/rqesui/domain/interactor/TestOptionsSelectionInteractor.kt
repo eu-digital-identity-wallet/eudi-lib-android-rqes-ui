@@ -35,6 +35,9 @@ import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorTitle
 import eu.europa.ec.eudi.rqesui.util.mockedPlainFailureMessage
 import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,6 +47,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -89,6 +95,11 @@ class TestOptionsSelectionInteractor {
             .thenReturn(mockedGenericErrorMessage)
         whenever(resourceProvider.genericErrorTitle())
             .thenReturn(mockedGenericErrorTitle)
+        runBlocking {
+            whenever(eudiController.runInSession<Any>(any())).doSuspendableAnswer {
+                it.getArgument<suspend () -> Any>(0).invoke()
+            }
+        }
     }
 
     @After
@@ -169,7 +180,55 @@ class TestOptionsSelectionInteractor {
                 certificateDataList,
                 (result as OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Success).certificates
             )
-            verify(eudiController).setAuthorizedService(rqesServiceAuthorized)
+        }
+
+    /**
+     * 1. The service is authorized, and its certificates are on the screen.
+     * 2. A redirect that nobody waits for makes the SDK show this step again.
+     *
+     * Expected result:
+     * The certificates are fetched with the same authorization, because its code works only once.
+     */
+    @Test
+    fun `Given an authorized service, When authorizeServiceAndFetchCertificates is called again, Then the authorization is reused`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(eudiController.getAuthorizedService()).thenReturn(rqesServiceAuthorized)
+            mockGetAvailableCertificatesCall(
+                EudiRqesGetCertificatesPartialState.Success(certificates = listOf(certificateData))
+            )
+
+            // When
+            val result = interactor.authorizeServiceAndFetchCertificates()
+
+            // Then
+            assertEquals(
+                OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Success(
+                    certificates = listOf(certificateData)
+                ),
+                result
+            )
+            verify(eudiController, never()).authorizeService()
+        }
+
+    @Test
+    fun `Given the session ends, When authorizeServiceAndFetchCertificates is called, Then it is cancelled without a result`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(eudiController.runInSession<Any>(any()))
+                .thenThrow(CancellationException(mockedPlainFailureMessage))
+            val results =
+                mutableListOf<OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState>()
+
+            // When
+            val authorization = launch {
+                results += interactor.authorizeServiceAndFetchCertificates()
+            }
+            authorization.join()
+
+            // Then
+            assertTrue(authorization.isCancelled)
+            assertTrue(results.isEmpty())
         }
 
     @Test

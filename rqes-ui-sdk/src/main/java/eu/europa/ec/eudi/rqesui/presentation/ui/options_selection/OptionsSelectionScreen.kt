@@ -235,7 +235,7 @@ private fun Content(
                 is Effect.OpenUrl -> {
                     context.openUrl(
                         uri = effect.uri,
-                        onOpened = { context.pause() },
+                        onOpened = { context.pause(authorizationUrl = effect.uri) },
                         onNotOpened = { onEventSend(Event.UrlNotOpened(uri = effect.uri)) }
                     )
                 }

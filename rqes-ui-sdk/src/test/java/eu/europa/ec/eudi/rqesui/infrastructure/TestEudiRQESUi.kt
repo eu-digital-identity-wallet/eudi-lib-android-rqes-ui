@@ -24,10 +24,13 @@ import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.IntentCompat
 import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
+import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesSaveSignedDocumentsPartialState
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.helper.FileHelper
+import eu.europa.ec.eudi.rqesui.domain.util.Constants.SDK_STATE
 import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
@@ -39,8 +42,16 @@ import eu.europa.ec.eudi.rqesui.util.mockedLocalFileUri
 import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runFlowTest
 import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,6 +71,8 @@ import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -111,6 +124,15 @@ class TestEudiRQESUi {
     private val retrievedDocument =
         DocumentData(documentName = mockedDocumentName, uri = Uri.parse(mockedUri))
 
+    private val savedDocuments = EudiRqesSaveSignedDocumentsPartialState.Success(
+        savedDocuments = mapOf(mockedDocumentName to Uri.parse(mockedUri)),
+        isRemote = false,
+        redirectUri = null
+    )
+
+    private val authorizationUri =
+        Uri.parse("$mockedUri?state=$mockedAuthorizationState")
+
     @Before
     fun setUp() {
         closeable = MockitoAnnotations.openMocks(this)
@@ -145,6 +167,7 @@ class TestEudiRQESUi {
         setField("rqesService", null)
         setField("authorizedService", null)
         setField("remoteResolutionOutcome", null)
+        setField("savedDocuments", null)
         setField("cacheDir", null)
     }
 
@@ -153,6 +176,14 @@ class TestEudiRQESUi {
         val field = EudiRQESUi.javaClass.getDeclaredField("state").apply { isAccessible = true }
         return field.get(EudiRQESUi) as EudiRQESUi.State
     }
+
+    /** The steps that the SDK has opened its screen with, in order. */
+    private fun launchedStates(): List<EudiRQESUi.State> = argumentCaptor<Intent>()
+        .apply { verify(activity, atLeastOnce()).startActivity(capture()) }
+        .allValues
+        .mapNotNull { intent ->
+            IntentCompat.getParcelableExtra(intent, SDK_STATE, EudiRQESUi.State::class.java)
+        }
 
     private fun mockFileNameLookup(context: Context, name: String? = mockedDocumentName) {
         whenever(context.contentResolver).thenReturn(contentResolver)
@@ -172,12 +203,13 @@ class TestEudiRQESUi {
     private fun openAuthorizedSession() {
         openSession()
         EudiRQESUi.setRqesService(rqesService)
-        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setAuthorizedService(EudiRQESUi.getSessionData(), authorizedService)
         EudiRQESUi.setRetrievedDocument(
             session = EudiRQESUi.getSessionData(),
             document = retrievedDocument,
             resolutionOutcome = resolutionOutcome
         )
+        EudiRQESUi.setSavedDocuments(EudiRQESUi.getSessionData(), savedDocuments)
     }
 
     private fun openSessionWithFiles(): List<File> {
@@ -204,6 +236,7 @@ class TestEudiRQESUi {
         assertNull(EudiRQESUi.getRqesService())
         assertNull(EudiRQESUi.getAuthorizedService())
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
+        assertNull(EudiRQESUi.getSavedDocuments())
         assertTrue(currentState() is EudiRQESUi.State.None)
     }
 
@@ -504,7 +537,7 @@ class TestEudiRQESUi {
     }
 
     // Case 3
-    // 1. sessionData is initialized; resume() is called repeatedly.
+    // 1. sessionData is initialized; resume() is called for each redirect that the SDK waits for.
     // Expected Result:
     // 1. State transitions are None -> Initial -> Certificate -> Success -> Success.
     // 2. sessionData.authorizationCode and authorizationState are updated each time.
@@ -514,7 +547,7 @@ class TestEudiRQESUi {
      * to Success, and Success to Success (stable).
      */
     @Test
-    fun `Given Case 3, When resume is called multiple times, Then state transitions correctly`() {
+    fun `Given Case 3, When resume is called for each redirect it waits for, Then state transitions correctly`() {
         // Given
         val docData =
             DocumentData(documentName = mockedDocumentName, uri = Uri.parse(mockedLocalFileUri))
@@ -530,6 +563,7 @@ class TestEudiRQESUi {
         assertTrue(currentState() is EudiRQESUi.State.None)
 
         // When
+        EudiRQESUi.waitForCallback(authorizationUri)
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
 
         // Then
@@ -538,18 +572,21 @@ class TestEudiRQESUi {
         assertEquals(mockedAuthorizationState, EudiRQESUi.getSessionData().authorizationState)
 
         // When
+        EudiRQESUi.waitForCallback(authorizationUri)
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
 
         // Then
         assertTrue(currentState() is EudiRQESUi.State.Certificate)
 
         // When
+        EudiRQESUi.waitForCallback(authorizationUri)
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
 
         // Then
         assertTrue(currentState() is EudiRQESUi.State.Success)
 
         // When
+        EudiRQESUi.waitForCallback(authorizationUri)
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
 
         // Then
@@ -574,6 +611,7 @@ class TestEudiRQESUi {
                 authorizationState = null,
             )
         )
+        EudiRQESUi.waitForCallback(authorizationUri)
 
         // Then
         val error = assertThrows(EudiRQESUiError::class.java) {
@@ -606,6 +644,7 @@ class TestEudiRQESUi {
         )
 
         // When
+        EudiRQESUi.waitForCallback(Uri.parse("$mockedUri?state=service-state"))
         EudiRQESUi.resume(activity, "service-code", "service-state")
 
         // Then
@@ -613,6 +652,7 @@ class TestEudiRQESUi {
         assertEquals("service-state", EudiRQESUi.getSessionData().authorizationState)
 
         // When
+        EudiRQESUi.waitForCallback(Uri.parse("$mockedUri?state=credential-state"))
         EudiRQESUi.resume(activity, "credential-code", "credential-state")
 
         // Then
@@ -631,6 +671,7 @@ class TestEudiRQESUi {
         mockFileNameLookup(activity)
         val uri = Uri.parse(mockedLocalFileUri)
         EudiRQESUi.initiate(activity, DocumentUri(uri))
+        EudiRQESUi.waitForCallback(authorizationUri)
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
         assertEquals(mockedAuthorizationState, EudiRQESUi.getSessionData().authorizationState)
 
@@ -640,6 +681,180 @@ class TestEudiRQESUi {
         // Then
         assertNull(EudiRQESUi.getSessionData().authorizationCode)
         assertNull(EudiRQESUi.getSessionData().authorizationState)
+    }
+
+    /**
+     * 1. The user is in the browser, for the authorization of the service.
+     * 2. Another app opens the redirect link with a code and a state of its own.
+     * 3. The redirect of the authorization arrives.
+     *
+     * Expected result:
+     * The first link changes nothing, and the second one continues the signing.
+     */
+    @Test
+    fun `Given the SDK waits for a redirect, When one with another state arrives, Then the SDK goes on waiting`() {
+        // Given
+        openSession()
+        EudiRQESUi.waitForCallback(authorizationUri)
+        val waitingSession = EudiRQESUi.getSessionData()
+
+        // When
+        EudiRQESUi.resume(activity, "other-code", "other-state")
+
+        // Then
+        assertEquals(waitingSession, EudiRQESUi.getSessionData())
+        assertTrue(currentState() is EudiRQESUi.State.Initial)
+        assertEquals(listOf(currentState()), launchedStates())
+
+        // When
+        EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+
+        // Then
+        assertEquals(mockedAuthorizationCode, EudiRQESUi.getSessionData().authorizationCode)
+        assertEquals(EudiRQESUi.State.Certificate, launchedStates().last())
+    }
+
+    /**
+     * 1. The SDK shows the certificates. Its authorization is used, so it waits for no redirect.
+     * 2. Any redirect arrives, also the one that was just used, and brings the host activity in
+     * front of the SDK.
+     *
+     * Expected result:
+     * The SDK shows the certificates again, with the session as it was.
+     */
+    @Test
+    fun `Given the SDK waits for no redirect, When one arrives, Then it shows its current step again`() {
+        // Given
+        openSession()
+        EudiRQESUi.waitForCallback(authorizationUri)
+        EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)
+        val session = EudiRQESUi.getSessionData()
+
+        listOf(
+            "other-code" to "other-state",
+            mockedAuthorizationCode to mockedAuthorizationState,
+        ).forEach { (code, state) ->
+            // When
+            EudiRQESUi.resume(activity, code, state)
+
+            // Then
+            assertEquals(session, EudiRQESUi.getSessionData())
+            assertEquals(EudiRQESUi.State.Certificate, launchedStates().last())
+        }
+        assertEquals(4, launchedStates().size)
+    }
+
+    @Test
+    fun `Given the session has ended, When the browser opens, Then the SDK does not wait for a redirect`() {
+        // When
+        EudiRQESUi.waitForCallback(authorizationUri)
+
+        // Then
+        assertFalse(EudiRQESUi.isSessionOpen())
+    }
+    //endregion
+
+    //region runInSession
+    /**
+     * 1. The user has approved the signing, and the SDK signs the document.
+     * 2. A link brings the host to the front, so Android closes the screen of the SDK.
+     * 3. The SDK shows this step again.
+     *
+     * Expected result:
+     * The signing goes on, and the new screen waits for it. The two never run at the same time.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Given a running step, When its screen closes, Then it goes on and the next screen waits for it`() =
+        coroutineRule.runTest {
+            // Given
+            openSession()
+            val response = CompletableDeferred<Unit>()
+            val events = mutableListOf<String>()
+            val closedScreen = launch {
+                EudiRQESUi.runInSession {
+                    events += "started"
+                    response.await()
+                    events += "finished"
+                }
+            }
+            coroutineRule.testScope.runCurrent()
+
+            // When
+            closedScreen.cancel()
+            val nextScreen = async { EudiRQESUi.runInSession { events += "next screen" } }
+            coroutineRule.testScope.runCurrent()
+            response.complete(Unit)
+            nextScreen.await()
+
+            // Then
+            assertEquals(listOf("started", "finished", "next screen"), events)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Given a running step, When the session ends, Then it is cancelled and the next session does not wait`() =
+        coroutineRule.runTest {
+            // Given
+            openSession()
+            val response = CompletableDeferred<Unit>()
+            val events = mutableListOf<String>()
+            val endedStep = launch {
+                EudiRQESUi.runInSession {
+                    withContext(NonCancellable) { response.await() }
+                    currentCoroutineContext().ensureActive()
+                    events += "ended session"
+                }
+            }
+            coroutineRule.testScope.runCurrent()
+
+            // When
+            EudiRQESUi.endSession()
+            openSession()
+            val nextStep = launch { EudiRQESUi.runInSession { events += "next session" } }
+            coroutineRule.testScope.runCurrent()
+            val eventsBeforeTheAnswer = events.toList()
+            response.complete(Unit)
+            joinAll(endedStep, nextStep)
+
+            // Then
+            assertEquals(listOf("next session"), eventsBeforeTheAnswer)
+            assertEquals(listOf("next session"), events)
+        }
+    //endregion
+
+    //region saved documents
+    @Test
+    fun `Given a signed document, When its session is open, Then it is kept until the session ends`() {
+        // Given
+        openSession()
+
+        // When
+        EudiRQESUi.setSavedDocuments(EudiRQESUi.getSessionData(), savedDocuments)
+
+        // Then
+        assertEquals(savedDocuments, EudiRQESUi.getSavedDocuments())
+
+        // When
+        EudiRQESUi.endSession()
+
+        // Then
+        assertNull(EudiRQESUi.getSavedDocuments())
+    }
+
+    @Test
+    fun `Given a signed document, When a new session has started in the meantime, Then it is not kept`() {
+        // Given
+        openSession()
+        val endedSession = EudiRQESUi.getSessionData().copy(
+            authorizationCode = mockedAuthorizationCode
+        )
+
+        // When
+        EudiRQESUi.setSavedDocuments(endedSession, savedDocuments)
+
+        // Then
+        assertNull(EudiRQESUi.getSavedDocuments())
     }
     //endregion
 
@@ -741,7 +956,7 @@ class TestEudiRQESUi {
         EudiRQESUi.reset()
 
         // When
-        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setAuthorizedService(session, authorizedService)
         EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
 
         // Then
@@ -751,11 +966,12 @@ class TestEudiRQESUi {
     }
 
     // Case 6
-    // 1. A new session starts while the document of the earlier one is retrieved.
+    // 1. A new session starts while the document of the earlier one is retrieved or its service is
+    //    authorized.
     // Expected Result:
-    // 1. The new session keeps its own document.
+    // 1. The new session keeps its own document and has no authorization.
     @Test
-    fun `Given Case 6, When a document arrives after initiate, Then the new session does not get it`() {
+    fun `Given Case 6, When results arrive after initiate, Then the new session does not get them`() {
         // Given
         EudiRQESUi.initiate(activity, RemoteUri(Uri.parse(mockedUri)))
         val session = EudiRQESUi.getSessionData()
@@ -763,8 +979,10 @@ class TestEudiRQESUi {
 
         // When
         EudiRQESUi.setRetrievedDocument(session, retrievedDocument, resolutionOutcome)
+        EudiRQESUi.setAuthorizedService(session, authorizedService)
 
         // Then
+        assertNull(EudiRQESUi.getAuthorizedService())
         assertEquals(mockedDocumentName, EudiRQESUi.getSessionData().file?.documentName)
         assertNull(EudiRQESUi.getRemoteResolutionOutcome())
     }
@@ -930,7 +1148,7 @@ class TestEudiRQESUi {
         assertNull(EudiRQESUi.getAuthorizedService())
 
         // When
-        EudiRQESUi.setAuthorizedService(authorizedService)
+        EudiRQESUi.setAuthorizedService(EudiRQESUi.getSessionData(), authorizedService)
 
         // Then
         assertEquals(authorizedService, EudiRQESUi.getAuthorizedService())
@@ -1053,6 +1271,7 @@ class TestEudiRQESUi {
                 authorizationState = null,
             )
         )
+        EudiRQESUi.waitForCallback(authorizationUri)
 
         // When
         EudiRQESUi.resume(activity, mockedAuthorizationCode, mockedAuthorizationState)

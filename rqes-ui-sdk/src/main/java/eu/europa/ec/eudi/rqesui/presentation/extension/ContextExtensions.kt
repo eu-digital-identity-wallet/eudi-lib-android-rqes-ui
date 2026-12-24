@@ -34,9 +34,14 @@ internal fun Context.finish() {
 
 /**
  * Closes the SDK while the user is in the browser. The session is kept for [EudiRQESUi.resume].
+ *
+ * @param authorizationUrl the url that the browser has opened.
  */
-internal fun Context.pause() {
-    (this as? EudiRQESContainer)?.finish()
+internal fun Context.pause(authorizationUrl: Uri) {
+    (this as? EudiRQESContainer)?.let { container ->
+        EudiRQESUi.waitForCallback(authorizationUrl)
+        container.finish()
+    }
 }
 
 /**

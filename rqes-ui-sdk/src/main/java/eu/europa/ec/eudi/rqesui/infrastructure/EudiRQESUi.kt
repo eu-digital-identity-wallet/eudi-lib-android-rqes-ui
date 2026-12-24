@@ -24,6 +24,7 @@ import android.net.Uri
 import android.os.Parcelable
 import eu.europa.ec.eudi.rqes.core.RQESService
 import eu.europa.ec.eudi.rqes.core.documentRetrieval.ResolutionOutcome
+import eu.europa.ec.eudi.rqesui.domain.controller.EudiRqesSaveSignedDocumentsPartialState
 import eu.europa.ec.eudi.rqesui.domain.di.base.eudiRqesUiModules
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.extension.getFileName
@@ -33,9 +34,16 @@ import eu.europa.ec.eudi.rqesui.infrastructure.config.EudiRQESUiConfig
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.QtspData
 import eu.europa.ec.eudi.rqesui.presentation.ui.container.EudiRQESContainer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.parcelize.Parcelize
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -57,6 +65,8 @@ object EudiRQESUi {
     private const val SDK_NOT_INITIALIZED_MESSAGE =
         "SDK is not initialized. Ensure EudiRQESUi.setup() and EudiRQESUi.initiate() have been called first."
 
+    private const val STATE_PARAMETER = "state"
+
     private var _eudiRQESUiConfig: EudiRQESUiConfig? = null
 
     @Volatile
@@ -66,7 +76,14 @@ object EudiRQESUi {
     private var rqesService: RQESService? = null
     private var authorizedService: RQESService.Authorized? = null
     private var remoteResolutionOutcome: ResolutionOutcome? = null
+    private var savedDocuments: EudiRqesSaveSignedDocumentsPartialState.Success? = null
     private var cacheDir: File? = null
+
+    private var sessionJob: Job = SupervisorJob()
+    private var stepLock = Mutex()
+
+    /** Used for each change of the session, so that a late one cannot reopen an ended session. */
+    private val sessionLock = Any()
 
     private val _resetFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -138,9 +155,12 @@ object EudiRQESUi {
      * with their identity provider and you have received the `code` and `state` query
      * parameters of the OAuth redirect. The SDK will then use them to proceed with the
      * request process. Both are required: call this function only for a redirect that
-     * carries both, and pass the `state` exactly as received with the code. The
-     * authorization fails, and the SDK shows its error screen, if the `state` does not
-     * match the state of the authorization request.
+     * carries both, and pass the `state` exactly as received with the code.
+     *
+     * Any app or web page can open the redirect link, so the SDK continues only with the
+     * redirect it waits for, and only once. While the user is in the browser, a redirect with
+     * another `state` changes nothing. When no authorization is open, the SDK shows its current
+     * step again, because the link has brought the host Activity in front of it.
      *
      * **Important:**
      * -  This function must be called with an Activity context. Passing a non-Activity context
@@ -162,18 +182,34 @@ object EudiRQESUi {
         authorizationCode: String,
         authorizationState: String
     ) {
-        val currentSession = sessionData ?: throw EudiRQESUiError(
-            title = SDK_NOT_INITIALIZED_TITLE,
-            message = SDK_NOT_INITIALIZED_MESSAGE
-        )
         val activity = requireActivity(context)
-        val updatedSession = currentSession.copy(
-            authorizationCode = authorizationCode,
-            authorizationState = authorizationState
-        )
-        sessionData = updatedSession
-        setState(calculateNextState(updatedSession))
+        synchronized(sessionLock) {
+            val currentSession = getSessionData()
+            currentSession.expectedState?.let { expectedState ->
+                if (expectedState != authorizationState) {
+                    return
+                }
+                val updatedSession = currentSession.copy(
+                    authorizationCode = authorizationCode,
+                    authorizationState = authorizationState,
+                    expectedState = null
+                )
+                sessionData = updatedSession
+                setState(calculateNextState(updatedSession))
+            }
+        }
         launchSDK(activity)
+    }
+
+    /**
+     * Lets [resume] continue this session once, with the redirect of this authorization request.
+     *
+     * @param authorizationUrl The url that the user has just opened in the browser.
+     */
+    internal fun waitForCallback(authorizationUrl: Uri) = synchronized(sessionLock) {
+        sessionData = sessionData?.copy(
+            expectedState = authorizationUrl.getQueryParameter(STATE_PARAMETER)
+        )
     }
 
     /**
@@ -203,11 +239,32 @@ object EudiRQESUi {
         deleteSessionFiles(shouldKeepSignedDocuments = currentSession.isSignedDocumentShared)
     }
 
-    private fun clearSession() {
+    /**
+     * Runs a [step] that uses the code of a redirect, which works only once. The step belongs to
+     * the session and not to the screen that asked for it: it goes on when Android closes that
+     * screen, and it is cancelled when the session ends. A screen that asks for the step again
+     * waits until the running one has finished.
+     */
+    internal suspend fun <T> runInSession(step: suspend () -> T): T {
+        val (job, lock) = synchronized(sessionLock) { sessionJob to stepLock }
+        return CoroutineScope(currentCoroutineContext() + job)
+            .async { lock.withLock { step() } }
+            .await()
+    }
+
+    /**
+     * Cancels the running step first, so that it cannot reach the data of the next session. That
+     * session gets its own lock, because a request that is under way ends only with its answer.
+     */
+    private fun clearSession() = synchronized(sessionLock) {
+        sessionJob.cancel()
+        sessionJob = SupervisorJob()
+        stepLock = Mutex()
         sessionData = null
         rqesService = null
         authorizedService = null
         remoteResolutionOutcome = null
+        savedDocuments = null
         setState(State.None)
     }
 
@@ -237,10 +294,16 @@ object EudiRQESUi {
     }
 
     /**
-     * Keeps the authorization with the QTSP, unless the session has ended in the meantime.
+     * Keeps the authorization with the QTSP, unless its session has ended in the meantime.
+     *
+     * @param session The session that the service was authorized for.
+     * @param authorizedService The authorization, whose code works only once.
      */
-    internal fun setAuthorizedService(authorizedService: RQESService.Authorized) {
-        if (isSessionOpen()) {
+    internal fun setAuthorizedService(
+        session: SessionData,
+        authorizedService: RQESService.Authorized
+    ) = synchronized(sessionLock) {
+        if (sessionData == session) {
             this.authorizedService = authorizedService
         }
     }
@@ -260,7 +323,7 @@ object EudiRQESUi {
         session: SessionData,
         document: DocumentData,
         resolutionOutcome: ResolutionOutcome
-    ) {
+    ) = synchronized(sessionLock) {
         if (sessionData == session) {
             this.sessionData = session.copy(file = document)
             this.remoteResolutionOutcome = resolutionOutcome
@@ -271,14 +334,34 @@ object EudiRQESUi {
         return remoteResolutionOutcome
     }
 
-    internal fun setSessionData(sessionData: SessionData) {
+    /**
+     * Keeps the result of the signing, unless its session has ended in the meantime. The
+     * authorization of a signing works only once, so its screen cannot sign again.
+     *
+     * @param session The session that the document was signed in.
+     * @param savedDocuments The signed document and where it was sent.
+     */
+    internal fun setSavedDocuments(
+        session: SessionData,
+        savedDocuments: EudiRqesSaveSignedDocumentsPartialState.Success
+    ) = synchronized(sessionLock) {
+        if (sessionData == session) {
+            this.savedDocuments = savedDocuments
+        }
+    }
+
+    internal fun getSavedDocuments(): EudiRqesSaveSignedDocumentsPartialState.Success? {
+        return savedDocuments
+    }
+
+    internal fun setSessionData(sessionData: SessionData) = synchronized(sessionLock) {
         this.sessionData = sessionData
     }
 
     /**
      * Keeps the signed document when the session ends.
      */
-    internal fun setSignedDocumentShared() {
+    internal fun setSignedDocumentShared() = synchronized(sessionLock) {
         sessionData = sessionData?.copy(isSignedDocumentShared = true)
     }
 
@@ -323,19 +406,20 @@ object EudiRQESUi {
         cacheDir = activity.cacheDir
         FileHelper.deleteLeftoverFiles(activity.cacheDir)
 
-        sessionData = SessionData(
-            file = documentData,
-            remoteUrl = remoteUri,
-            qtsp = null,
-            authorizationCode = null,
-            authorizationState = null,
-        )
-
-        setState(
-            State.Initial(
-                file = documentUri,
+        synchronized(sessionLock) {
+            sessionData = SessionData(
+                file = documentData,
+                remoteUrl = remoteUri,
+                qtsp = null,
+                authorizationCode = null,
+                authorizationState = null,
             )
-        )
+            setState(
+                State.Initial(
+                    file = documentUri,
+                )
+            )
+        }
 
         launchSDK(activity)
     }
@@ -458,6 +542,7 @@ object EudiRQESUi {
         val qtsp: QtspData?,
         val authorizationCode: String?,
         val authorizationState: String?,
+        val expectedState: String? = null,
         val isSignedDocumentShared: Boolean = false,
     )
 }

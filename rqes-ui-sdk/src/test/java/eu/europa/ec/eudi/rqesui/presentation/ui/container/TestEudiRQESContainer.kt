@@ -132,11 +132,14 @@ class TestEudiRQESContainer {
         val context: Context = activityController.get()
 
         // When
-        context.pause()
+        context.pause(Uri.parse("$mockedUri?state=$mockedAuthorizationState"))
 
         // Then
         assertTrue(activityController.get().isFinishing)
-        assertEquals(sessionData, EudiRQESUi.getSessionData())
+        assertEquals(
+            sessionData.copy(expectedState = mockedAuthorizationState),
+            EudiRQESUi.getSessionData()
+        )
 
         // When
         EudiRQESUi.resume(
@@ -203,7 +206,11 @@ class TestEudiRQESContainer {
 
         // When
         repeat(2) {
-            context.openUrl(Uri.parse(mockedUri), onOpened = { context.pause() }, onNotOpened)
+            context.openUrl(
+                uri = Uri.parse(mockedUri),
+                onOpened = { context.pause(Uri.parse(mockedUri)) },
+                onNotOpened = onNotOpened
+            )
         }
 
         // Then

@@ -34,6 +34,9 @@ import kotlinx.coroutines.withContext
 internal interface SuccessInteractor {
     fun getSelectedFileAndQtsp(): SuccessInteractorGetSelectedFileAndQtspPartialState
 
+    /**
+     * Signs the document once per session, and returns the same result if it is called again.
+     */
     suspend fun signAndSaveDocument(originalDocumentName: String): SuccessInteractorSignAndSaveDocumentPartialState
 
     /**
@@ -92,8 +95,18 @@ internal class SuccessInteractorImpl(
     }
 
     override suspend fun signAndSaveDocument(originalDocumentName: String): SuccessInteractorSignAndSaveDocumentPartialState {
+        return eudiRqesController.runInSession { signAndSave(originalDocumentName) }
+    }
+
+    private suspend fun signAndSave(
+        originalDocumentName: String
+    ): SuccessInteractorSignAndSaveDocumentPartialState {
         return withContext(dispatcher) {
             runCatching {
+                eudiRqesController.getSavedDocuments()?.let { savedDocuments ->
+                    return@runCatching savedDocuments.toSuccess()
+                }
+
                 when (val authorizeCredentialResponse = eudiRqesController.authorizeCredential()) {
                     is EudiRqesAuthorizeCredentialPartialState.Failure -> {
                         return@runCatching SuccessInteractorSignAndSaveDocumentPartialState.Failure(
@@ -128,20 +141,7 @@ internal class SuccessInteractorImpl(
                                     }
 
                                     is EudiRqesSaveSignedDocumentsPartialState.Success -> {
-
-                                        val signedDocument = saveSignedDocumentsResponse
-                                            .savedDocuments.entries.first()
-
-                                        val savedDocument = DocumentData(
-                                            uri = signedDocument.value,
-                                            documentName = signedDocument.key,
-                                        )
-
-                                        return@runCatching SuccessInteractorSignAndSaveDocumentPartialState.Success(
-                                            savedDocument = savedDocument,
-                                            isRemote = saveSignedDocumentsResponse.isRemote,
-                                            redirectUri = saveSignedDocumentsResponse.redirectUri
-                                        )
+                                        return@runCatching saveSignedDocumentsResponse.toSuccess()
                                     }
                                 }
                             }
@@ -161,6 +161,20 @@ internal class SuccessInteractorImpl(
 
     override fun setSignedDocumentShared() {
         eudiRqesController.setSignedDocumentShared()
+    }
+
+    private fun EudiRqesSaveSignedDocumentsPartialState.Success.toSuccess():
+            SuccessInteractorSignAndSaveDocumentPartialState.Success {
+        val signedDocument = savedDocuments.entries.first()
+
+        return SuccessInteractorSignAndSaveDocumentPartialState.Success(
+            savedDocument = DocumentData(
+                uri = signedDocument.value,
+                documentName = signedDocument.key,
+            ),
+            isRemote = isRemote,
+            redirectUri = redirectUri
+        )
     }
 }
 
