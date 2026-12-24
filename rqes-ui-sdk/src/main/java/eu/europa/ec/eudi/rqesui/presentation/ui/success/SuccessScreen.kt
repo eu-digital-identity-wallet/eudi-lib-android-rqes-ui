@@ -110,8 +110,15 @@ internal fun SuccessScreen(
 
                     is Effect.Navigation.Finish -> context.finish()
                     is Effect.Navigation.OpenRedirectUrl -> {
-                        context.openUrl(navigationEffect.url)
-                        context.finish()
+                        context.openUrl(
+                            uri = navigationEffect.url,
+                            onOpened = { context.finish() },
+                            onNotOpened = {
+                                viewModel.setEvent(
+                                    Event.RedirectUrlNotOpened(url = navigationEffect.url)
+                                )
+                            }
+                        )
                     }
                 }
             },
@@ -219,6 +226,7 @@ private fun Content(
                     context.openIntentChooser(
                         intent = effect.intent,
                         title = effect.chooserTitle,
+                        onNotOpened = { onEventSend(Event.ShareNotOpened(share = effect)) }
                     )
                 }
             }

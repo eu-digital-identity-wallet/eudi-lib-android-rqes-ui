@@ -70,18 +70,18 @@ internal fun Context.openUrl(
 /**
  * Opens an intent chooser with the provided intent and title.
  *
- * This function attempts to start an activity using the provided intent, wrapped in an intent chooser.
- * It handles any exceptions that may occur during the process and silently ignores them.
- *
  * @param intent The intent to be launched.
  * @param title The title to be displayed in the intent chooser dialog.
+ * @param onNotOpened called when the chooser could not open.
  */
 internal fun Context.openIntentChooser(
     intent: Intent,
     title: String,
+    onNotOpened: () -> Unit,
 ) {
-    try {
+    runCatching {
         startActivity(Intent.createChooser(intent, title))
-    } catch (_: Exception) {
+    }.onFailure {
+        onNotOpened()
     }
 }

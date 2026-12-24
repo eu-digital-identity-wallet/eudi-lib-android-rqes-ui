@@ -22,6 +22,7 @@ import android.content.Intent
 import android.net.Uri
 import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
 import eu.europa.ec.eudi.rqesui.presentation.extension.finish
+import eu.europa.ec.eudi.rqesui.presentation.extension.openIntentChooser
 import eu.europa.ec.eudi.rqesui.presentation.extension.openUrl
 import eu.europa.ec.eudi.rqesui.presentation.extension.pause
 import eu.europa.ec.eudi.rqesui.util.mockedAuthorizationCode
@@ -218,6 +219,35 @@ class TestEudiRQESContainer {
         assertEquals(mockedUri, shadowActivity.nextStartedActivity.dataString)
         assertNull(shadowActivity.nextStartedActivity)
         verify(onNotOpened, never()).invoke()
+    }
+    //endregion
+
+    //region openIntentChooser
+    @Test
+    fun `Given a document to share, When openIntentChooser is called, Then the share sheet opens`() {
+        // Given
+        val context: Context = activityController.get()
+
+        // When
+        context.openIntentChooser(Intent(Intent.ACTION_SEND), mockedUri, onNotOpened)
+
+        // Then
+        val intent = shadowOf(activityController.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, intent.action)
+        verify(onNotOpened, never()).invoke()
+    }
+
+    @Test
+    fun `Given the share sheet cannot open, When openIntentChooser is called, Then it says so`() {
+        // Given
+        val context: Context = activityController.get()
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+
+        // When
+        context.openIntentChooser(Intent(Intent.ACTION_SEND), mockedUri, onNotOpened)
+
+        // Then
+        verify(onNotOpened, times(1)).invoke()
     }
     //endregion
 

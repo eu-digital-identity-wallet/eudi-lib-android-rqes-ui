@@ -16,6 +16,7 @@
 
 package eu.europa.ec.eudi.rqesui.presentation.ui.success
 
+import android.content.Intent
 import android.net.Uri
 import eu.europa.ec.eudi.rqesui.domain.entities.error.EudiRQESUiError
 import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
@@ -38,17 +39,22 @@ import eu.europa.ec.eudi.rqesui.presentation.ui.component.SuccessCardData
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.content.ContentHeaderConfig
 import eu.europa.ec.eudi.rqesui.presentation.ui.component.wrap.BottomSheetTextData
 import eu.europa.ec.eudi.rqesui.util.CoroutineTestRule
+import eu.europa.ec.eudi.rqesui.util.mockedBrowserErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedDocumentName
+import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorMessage
 import eu.europa.ec.eudi.rqesui.util.mockedGenericErrorTitle
 import eu.europa.ec.eudi.rqesui.util.mockedLocalFileUri
 import eu.europa.ec.eudi.rqesui.util.mockedPlainFailureMessage
 import eu.europa.ec.eudi.rqesui.util.mockedQtspEndpoint
 import eu.europa.ec.eudi.rqesui.util.mockedQtspName
 import eu.europa.ec.eudi.rqesui.util.mockedTsaUrl
+import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runFlowTest
 import eu.europa.ec.eudi.rqesui.util.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -487,6 +493,73 @@ class TestSuccessViewModel {
             // Then
             viewModel.effect.runFlowTest {
                 assertEquals(Effect.Navigation.OpenRedirectUrl(redirectUrl), awaitItem())
+            }
+        }
+
+    @Test
+    fun `Given no browser, When the redirect does not open, Then the user can try again or close the SDK`() =
+        coroutineRule.runTest {
+            // Given
+            val redirectUrl = mockedUri.toUriOrEmpty()
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.getLocalizedString(LocalizableKey.UnableToOpenBrowser))
+                .thenReturn(mockedBrowserErrorMessage)
+
+            viewModel.effect.runFlowTest {
+                // When
+                viewModel.setEvent(Event.RedirectUrlNotOpened(url = redirectUrl))
+
+                // Then
+                expectNoEvents()
+                val error = viewModel.viewState.value.error
+                assertEquals(mockedBrowserErrorMessage, error?.errorSubTitle)
+
+                // When
+                error?.onRetry?.invoke()
+
+                // Then
+                assertEquals(Effect.Navigation.OpenRedirectUrl(redirectUrl), awaitItem())
+                assertNull(viewModel.viewState.value.error)
+
+                // When
+                error?.onCancel?.invoke()
+
+                // Then
+                assertEquals(Effect.Navigation.Finish, awaitItem())
+            }
+        }
+
+    @Test
+    fun `Given the share sheet cannot open, When its event arrives, Then the user can try again and stays on the screen`() =
+        coroutineRule.runTest {
+            // Given
+            val share = Effect.SharePdf(intent = Intent(), chooserTitle = mockedQtspName)
+            whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
+            whenever(resourceProvider.genericErrorMessage()).thenReturn(mockedGenericErrorMessage)
+            viewModel.setEvent(Event.BottomSheet.UpdateBottomSheetState(isOpen = true))
+
+            viewModel.effect.runFlowTest {
+                // When
+                viewModel.setEvent(Event.ShareNotOpened(share = share))
+
+                // Then
+                expectNoEvents()
+                val error = viewModel.viewState.value.error
+                assertEquals(mockedGenericErrorMessage, error?.errorSubTitle)
+
+                // When
+                error?.onRetry?.invoke()
+
+                // Then
+                assertEquals(share, awaitItem())
+                assertNull(viewModel.viewState.value.error)
+                assertFalse(viewModel.viewState.value.isBottomSheetOpen)
+
+                // When
+                error?.onCancel?.invoke()
+
+                // Then
+                expectNoEvents()
             }
         }
 
