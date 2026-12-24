@@ -835,6 +835,7 @@ class TestOptionsSelectionViewModel {
             viewModel.effect.runFlowTest {
                 assertEquals(Effect.CloseBottomSheet, awaitItem())
                 assertEquals(Effect.OnSelectedQtspUpdated(service = rqesService), awaitItem())
+                assertEquals(Effect.CloseBottomSheet, awaitItem())
                 expectNoEvents()
             }
             verify(optionsSelectionInteractor).updateQtspUserSelection(qtspData)
@@ -872,6 +873,10 @@ class TestOptionsSelectionViewModel {
 
             // Then
             assertEquals(1, requests.value)
+            viewModel.effect.runFlowTest {
+                repeat(2) { assertEquals(Effect.CloseBottomSheet, awaitItem()) }
+                expectNoEvents()
+            }
         }
 
     // Case 5

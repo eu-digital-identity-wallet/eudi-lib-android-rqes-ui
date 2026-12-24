@@ -236,11 +236,11 @@ internal class OptionsSelectionViewModel(
             }
 
             is Event.BottomSheet.QtspSelectedOnDoneButtonPressed -> {
+                hideBottomSheet()
                 if (viewState.value.isLoading) {
                     return
                 }
                 val response = optionsSelectionInteractor.updateQtspUserSelection(event.qtspData)
-                hideBottomSheet()
                 when (response) {
                     is EudiRqesSetSelectedQtspPartialState.Failure -> {
                         setState {
@@ -304,10 +304,10 @@ internal class OptionsSelectionViewModel(
             }
 
             is Event.BottomSheet.CertificateSelectedOnDoneButtonPressed -> {
+                hideBottomSheet()
                 if (viewState.value.isLoading) {
                     return
                 }
-                hideBottomSheet()
                 with(viewState.value) {
                     if (certificateDataList.isNotEmpty() && selectedCertificateIndex >= 0) {
                         getCertificateAuthorizationUrl(
