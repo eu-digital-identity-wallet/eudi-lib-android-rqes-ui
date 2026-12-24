@@ -22,12 +22,7 @@ package eu.europa.ec.eudi.rqesui.presentation.ui.component.utils
 internal const val Z_LOADING = 20f
 
 /**
- * Z index of snackbar.
- */
-internal const val Z_SNACKBAR = 10f
-
-/**
- * Z index of sticky composable. Mostly same as [Z_SNACKBAR].
+ * Z index of sticky composable.
  */
 internal const val Z_STICKY = 10f
 
@@ -55,29 +50,14 @@ internal const val ALPHA_DISABLED = 0.38f
 /** Value 24 */
 internal const val DEFAULT_ICON_SIZE = 24
 
-/** Value 40 */
-internal const val ICON_SIZE_40 = 40
-
 /** Value 2 */
 internal const val MAX_TOOLBAR_ACTIONS = 2
-
-/** Size 4 */
-internal const val SIZE_EXTRA_SMALL = 4
 
 /** Size 8 */
 internal const val SIZE_SMALL = 8
 
 /** Size 16 */
 internal const val SIZE_MEDIUM = 16
-
-/** Size 24 */
-internal const val SIZE_LARGE = 24
-
-/** Size 48 */
-internal const val SIZE_EXTRA_LARGE = 48
-
-/** Size 62 */
-internal const val SIZE_XX_LARGE = 62
 
 /** Size 100 */
 internal const val SIZE_100 = 100

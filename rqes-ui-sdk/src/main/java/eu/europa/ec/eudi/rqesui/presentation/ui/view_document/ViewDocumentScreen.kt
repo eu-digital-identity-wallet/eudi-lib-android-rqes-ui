@@ -173,8 +173,7 @@ private fun ViewDocumentScreenPreview() {
                         documentName = "Document.pdf",
                         uri = "uriPath".toUriOrEmpty()
                     )
-                ),
-                buttonText = "Close"
+                )
             ),
             effectFlow = Channel<Effect>().receiveAsFlow(),
             onEventSend = {},

@@ -16,7 +16,6 @@
 
 package eu.europa.ec.eudi.rqesui.presentation.ui.view_document
 
-import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
 import eu.europa.ec.eudi.rqesui.domain.serializer.UiSerializer
 import eu.europa.ec.eudi.rqesui.infrastructure.provider.ResourceProvider
 import eu.europa.ec.eudi.rqesui.presentation.architecture.MviViewModel
@@ -30,12 +29,10 @@ internal data class State(
     val config: ViewDocumentUiConfig,
     val isLoading: Boolean = false,
     val error: ContentErrorConfig? = null,
-    val buttonText: String,
 ) : ViewState
 
 internal sealed class Event : ViewEvent {
     data object Pop : Event()
-    data object BottomBarButtonPressed : Event()
     data class LoadingStateChanged(val isLoading: Boolean) : Event()
     data object DocumentLoadFailed : Event()
     data object DismissError : Event()
@@ -63,17 +60,12 @@ internal class ViewDocumentViewModel(
         return State(
             isLoading = true,
             config = deserializedConfig,
-            buttonText = resourceProvider.getLocalizedString(LocalizableKey.Close),
         )
     }
 
     override fun handleEvents(event: Event) {
         when (event) {
             is Event.Pop -> {
-                setEffect { Effect.Navigation.Pop }
-            }
-
-            is Event.BottomBarButtonPressed -> {
                 setEffect { Effect.Navigation.Pop }
             }
 

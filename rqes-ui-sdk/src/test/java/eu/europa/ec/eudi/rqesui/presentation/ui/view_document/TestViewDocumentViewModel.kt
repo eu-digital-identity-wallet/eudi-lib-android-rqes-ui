@@ -17,7 +17,6 @@
 package eu.europa.ec.eudi.rqesui.presentation.ui.view_document
 
 import android.net.Uri
-import eu.europa.ec.eudi.rqesui.domain.entities.localization.LocalizableKey
 import eu.europa.ec.eudi.rqesui.domain.serializer.UiSerializer
 import eu.europa.ec.eudi.rqesui.infrastructure.config.data.DocumentData
 import eu.europa.ec.eudi.rqesui.infrastructure.provider.ResourceProvider
@@ -90,7 +89,6 @@ class TestViewDocumentViewModel {
             resourceProvider = resourceProvider,
             serializedViewDocumentUiConfig = mockedSerializedConfig
         )
-        mockLocalizedStrings(resourceProvider)
     }
 
     @After
@@ -104,7 +102,6 @@ class TestViewDocumentViewModel {
     // Case 1 Expected Result:
     // 1. The isLoading field is set to true.
     // 2. The config field is populated with the deserialized ViewDocumentUiConfig.
-    // 3. The buttonText field is set to the localized string for Close.
     @Test
     fun `Given Case 1, When setInitialState is called, Then the expected result is returned`() {
         // Given
@@ -122,10 +119,6 @@ class TestViewDocumentViewModel {
         // Then
         assertEquals(true, initialState.isLoading)
         assertEquals(deserializedConfig, initialState.config)
-        assertEquals(
-            resourceProvider.getLocalizedString(LocalizableKey.Close),
-            initialState.buttonText
-        )
     }
 
     // Case 2
@@ -188,28 +181,11 @@ class TestViewDocumentViewModel {
         }
 
     // Case 2
-    // Function setEvent() is called with an Event.BottomBarButtonPressed event.
-    // Case 2 Expected Result:
-    // 1. The effect should trigger an `Effect.Navigation.Pop` action.
-    @Test
-    fun `Given Case 2, When setEvent is called, Then the expected result is returned`() =
-        coroutineRule.runTest {
-            // When
-            viewModel.setEvent(Event.BottomBarButtonPressed)
-
-            // Then
-            viewModel.effect.runFlowTest {
-                val expectedResult = Effect.Navigation.Pop
-                assertEquals(expectedResult, awaitItem())
-            }
-        }
-
-    // Case 3
     // Function setEvent() is called with an Event.LoadingStateChanged event where isLoading is set to false.
-    // Case 3 Expected Result:
+    // Case 2 Expected Result:
     // 1. The view state should be updated with the a loading state value of false.
     @Test
-    fun `Given Case 3, When setEvent is called, Then the expected result is returned`() {
+    fun `Given Case 2, When setEvent is called, Then the expected result is returned`() {
         // When
         viewModel.setEvent(
             Event.LoadingStateChanged(isLoading = false)
@@ -220,13 +196,13 @@ class TestViewDocumentViewModel {
         assertEquals(expectedState, viewModel.viewState.value.isLoading)
     }
 
-    // Case 4
+    // Case 3
     // Function setEvent() is called with an Event.DocumentLoadFailed event.
-    // Case 4 Expected Result:
+    // Case 3 Expected Result:
     // 1. The loader is hidden and the error is shown.
     // 2. The cancel action dismisses the error and triggers an `Effect.Navigation.Pop` action.
     @Test
-    fun `Given Case 4, When the document fails to load, Then the error is shown and can be left`() =
+    fun `Given Case 3, When the document fails to load, Then the error is shown and can be left`() =
         coroutineRule.runTest {
             // Given
             mockGenericError()
@@ -251,12 +227,12 @@ class TestViewDocumentViewModel {
             }
         }
 
-    // Case 5
+    // Case 4
     // The document failed to load and the user tries again.
-    // Case 5 Expected Result:
+    // Case 4 Expected Result:
     // 1. The error is dismissed and the loader is shown.
     @Test
-    fun `Given Case 5, When the user tries again, Then the document is loaded again`() =
+    fun `Given Case 4, When the user tries again, Then the document is loaded again`() =
         coroutineRule.runTest {
             // Given
             mockGenericError()
@@ -275,12 +251,6 @@ class TestViewDocumentViewModel {
     private fun mockGenericError() {
         whenever(resourceProvider.genericErrorTitle()).thenReturn(mockedGenericErrorTitle)
         whenever(resourceProvider.genericErrorMessage()).thenReturn(mockedGenericErrorMessage)
-    }
-
-    private fun mockLocalizedStrings(resourceProvider: ResourceProvider) {
-        LocalizableKey.entries.forEach { key ->
-            whenever(resourceProvider.getLocalizedString(key)).thenReturn(key.defaultTranslation())
-        }
     }
     //endregion
 }

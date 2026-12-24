@@ -16,13 +16,10 @@
 
 package eu.europa.ec.eudi.rqesui.domain.di
 
-import android.content.Context
 import eu.europa.ec.eudi.rqesui.domain.controller.LocalizationController
 import eu.europa.ec.eudi.rqesui.domain.controller.LocalizationControllerImpl
 import eu.europa.ec.eudi.rqesui.domain.controller.LogController
 import eu.europa.ec.eudi.rqesui.domain.controller.LogControllerImpl
-import eu.europa.ec.eudi.rqesui.domain.controller.PreferencesController
-import eu.europa.ec.eudi.rqesui.domain.controller.PreferencesControllerImpl
 import eu.europa.ec.eudi.rqesui.domain.controller.RqesController
 import eu.europa.ec.eudi.rqesui.domain.controller.RqesControllerImpl
 import eu.europa.ec.eudi.rqesui.infrastructure.EudiRQESUi
@@ -30,12 +27,6 @@ import eu.europa.ec.eudi.rqesui.infrastructure.provider.ResourceProvider
 import org.koin.dsl.module
 
 internal val controllerModule = module {
-
-    single<PreferencesController> {
-        PreferencesControllerImpl(
-            context = get<Context>()
-        )
-    }
 
     single<LocalizationController> {
         LocalizationControllerImpl(
