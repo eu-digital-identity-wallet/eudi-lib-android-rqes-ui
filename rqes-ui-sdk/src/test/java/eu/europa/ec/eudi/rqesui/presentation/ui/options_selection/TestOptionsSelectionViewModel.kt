@@ -60,6 +60,8 @@ import eu.europa.ec.eudi.rqesui.util.mockedSerializedConfig
 import eu.europa.ec.eudi.rqesui.util.mockedUri
 import eu.europa.ec.eudi.rqesui.util.runFlowTest
 import eu.europa.ec.eudi.rqesui.util.runTest
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,6 +73,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -807,6 +810,68 @@ class TestOptionsSelectionViewModel {
                 assertEquals(Effect.CloseBottomSheet, awaitItem())
                 assertEquals(Effect.OnSelectedQtspUpdated(service = rqesService), awaitItem())
             }
+        }
+
+    /**
+     * 1. The user taps "Done" twice before the sheet has closed.
+     *
+     * Expected result:
+     * The service is set once, so the browser opens with its own authorization.
+     */
+    @Test
+    fun `Given a selected service, When Done is pressed twice, Then the service is updated once`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(optionsSelectionInteractor.updateQtspUserSelection(qtspData)).thenReturn(
+                EudiRqesSetSelectedQtspPartialState.Success(service = rqesService)
+            )
+
+            // When
+            repeat(2) {
+                viewModel.setEvent(Event.BottomSheet.QtspSelectedOnDoneButtonPressed(qtspData))
+            }
+
+            // Then
+            viewModel.effect.runFlowTest {
+                assertEquals(Effect.CloseBottomSheet, awaitItem())
+                assertEquals(Effect.OnSelectedQtspUpdated(service = rqesService), awaitItem())
+                expectNoEvents()
+            }
+            verify(optionsSelectionInteractor).updateQtspUserSelection(qtspData)
+        }
+
+    /**
+     * 1. The user taps "Done" twice before the sheet has closed.
+     *
+     * Expected result:
+     * One authorization is requested, so the document is prepared once.
+     */
+    @Test
+    fun `Given a selected certificate, When Done is pressed twice, Then one authorization is requested`() =
+        coroutineRule.runTest {
+            // Given
+            whenever(optionsSelectionInteractor.authorizeServiceAndFetchCertificates()).thenReturn(
+                OptionsSelectionInteractorAuthorizeServiceAndFetchCertificatesPartialState.Success(
+                    certificates = listOf(certificateData)
+                )
+            )
+            viewModel.setEvent(Event.AuthorizeServiceAndFetchCertificates)
+            val requests = MutableStateFlow(0)
+            whenever(optionsSelectionInteractor.getCredentialAuthorizationUrl(certificateData))
+                .doSuspendableAnswer {
+                    requests.value++
+                    awaitCancellation()
+                }
+
+            // When
+            repeat(2) {
+                viewModel.setEvent(
+                    Event.BottomSheet.CertificateSelectedOnDoneButtonPressed(certificateData)
+                )
+            }
+
+            // Then
+            assertEquals(1, requests.value)
         }
 
     // Case 5

@@ -236,6 +236,9 @@ internal class OptionsSelectionViewModel(
             }
 
             is Event.BottomSheet.QtspSelectedOnDoneButtonPressed -> {
+                if (viewState.value.isLoading) {
+                    return
+                }
                 val response = optionsSelectionInteractor.updateQtspUserSelection(event.qtspData)
                 hideBottomSheet()
                 when (response) {
@@ -301,6 +304,9 @@ internal class OptionsSelectionViewModel(
             }
 
             is Event.BottomSheet.CertificateSelectedOnDoneButtonPressed -> {
+                if (viewState.value.isLoading) {
+                    return
+                }
                 hideBottomSheet()
                 with(viewState.value) {
                     if (certificateDataList.isNotEmpty() && selectedCertificateIndex >= 0) {
@@ -448,6 +454,7 @@ internal class OptionsSelectionViewModel(
     ) {
         setState {
             copy(
+                isLoading = true,
                 qtspServiceSelectionItem = qtspServiceSelectionItem?.copy(
                     overlineText = resourceProvider.getLocalizedString(
                         LocalizableKey.SigningService
