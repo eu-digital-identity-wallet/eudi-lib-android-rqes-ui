@@ -16,6 +16,7 @@ the [EUDI Wallet Reference Implementation project description](https://github.co
 * [Requirements](#requirements)
 * [Installation](#installation)
 * [How to use](#how-to-use)
+  * [Quick start](#quick-start)
   * [1. Configuration](#1-configuration)
     * [QtspData fields](#qtspdata-fields)
     * [Signing algorithm](#signing-algorithm)
@@ -115,6 +116,17 @@ Replace `$version` with the latest released version from
 or the [GitHub releases](https://github.com/eu-digital-identity-wallet/eudi-lib-android-rqes-ui/releases) page.
 
 ## How to use
+
+### Quick start
+
+1. Add the [dependency](#installation).
+2. Implement `EudiRQESUiConfig` with the data that your QTSP gave you ([section 1](#1-configuration)).
+3. Call `EudiRQESUi.setup(...)` in your `Application` ([section 2](#2-setup)).
+4. Register the callback link of the QTSP and pass its `code` and `state` to `EudiRQESUi.resume(...)`
+   ([sections 3](#3-deep-link-registration) and [4](#4-host-activity-setup)).
+5. Call `EudiRQESUi.initiate(...)` with the PDF to sign ([section 5](#5-initialization)).
+
+The [sample app](#sample-app) does all of this and runs as it is.
 
 ### 1. Configuration
 
