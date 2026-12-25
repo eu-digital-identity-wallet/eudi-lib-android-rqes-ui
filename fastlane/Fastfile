@@ -66,6 +66,10 @@ desc "Upload tags"
 lane :upload_tag do |values|
   remoteUrl = values[:remoteUrl]
   tag = values[:tag]
+
+  UI.user_error!("Missing required parameter: remoteUrl") if remoteUrl.to_s.strip.empty?
+  UI.user_error!("Missing required parameter: tag") if tag.to_s.strip.empty?
+
   push_git_tags(tag: tag, remote: remoteUrl)
 end
 
