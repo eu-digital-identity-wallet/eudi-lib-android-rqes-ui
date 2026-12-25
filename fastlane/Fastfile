@@ -66,8 +66,7 @@ desc "Upload tags"
 lane :upload_tag do |values|
   remoteUrl = values[:remoteUrl]
   tag = values[:tag]
-  sh("git remote set-url origin #{remoteUrl}")
-  push_git_tags(tag: tag)
+  push_git_tags(tag: tag, remote: remoteUrl)
 end
 
 desc "Release to github"
